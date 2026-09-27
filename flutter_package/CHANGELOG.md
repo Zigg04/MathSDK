@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1
+
+- **Fixed: `solve` and `solveRoots` reported no solution for equations the
+  native solver cannot handle**, such as `sqrt(x) = 3` or `exp(x) = 1`, and
+  dropped roots of products such as `x*sqrt(x - 1) = 0`. Equations that are
+  not polynomial or rational in the variable now throw a `MathSdkException`
+  with `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+
 ## 0.2.0
 
 - **Fixed: the package could not build when installed from pub.dev.** The
