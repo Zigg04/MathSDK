@@ -72,6 +72,11 @@ All notable changes to MathSDK are documented in this file.
   sources that need the header before it existed. Fixed by forcing
   `WITH_SYMENGINE_RCP=ON` in every build configuration, which avoids Teuchos
   entirely.
+- `math_sdk_solve` returned `"[]"` (no solution) for equations it cannot
+  solve, e.g. `sqrt(x) = 3` or `exp(x) = 1`, and dropped roots of products
+  such as `x*sqrt(x - 1) = 0`: SymEngine converts non-polynomial terms into
+  constant coefficients. Equations whose numerator or denominator is not a
+  polynomial in the variable now return `MATHSDK_STATUS_NOT_IMPLEMENTED`.
 
 ### Known limitations
 

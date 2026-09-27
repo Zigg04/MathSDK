@@ -27,6 +27,7 @@
 #include <symengine/subs.h>
 #include <symengine/symbol.h>
 #include <symengine/symengine_exception.h>
+#include <symengine/test_visitors.h>
 
 #include "arithmetic_steps.h"
 #include "symbolic_integral.h"
@@ -525,6 +526,19 @@ MathSdkStatus math_sdk_solve(
         const auto symbol = SymEngine::rcp_static_cast<const SymEngine::Symbol>(parsed_var);
 
         const auto zero_form = parse_zero_form(equation);
+        // SymEngine turns non-polynomial terms such as sqrt(x) into constant
+        // coefficients, so it reports sqrt(x) = 3 as having no solution.
+        SymEngine::RCP<const SymEngine::Basic> numerator, denominator;
+        SymEngine::as_numer_denom(zero_form, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+        const SymEngine::set_basic variables{symbol};
+        if (!SymEngine::is_polynomial(*numerator, variables)
+            || !SymEngine::is_polynomial(*denominator, variables)) {
+            return write_error(
+                MATHSDK_STATUS_NOT_IMPLEMENTED,
+                "Only polynomial and rational equations are supported",
+                out_error
+            );
+        }
         const auto solution_set = SymEngine::solve(zero_form, symbol);
 
         if (SymEngine::is_a<SymEngine::EmptySet>(*solution_set)) {

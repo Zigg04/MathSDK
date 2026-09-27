@@ -650,6 +650,11 @@ int main()
     expect_solve_error("x^2", "2", MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_solve_error("", "x", MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_solve_error("sin(x) = 0", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_solve_contains("1/x = 2", "x", {"1/2"});
+    expect_solve_contains("(x + 1)*(x - 2) = 0", "x", {"-1", "2"});
+    expect_solve_error("sqrt(x) = 3", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_solve_error("exp(x) = 1", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_solve_error("x*sqrt(x - 1) = 0", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
 
     expect_linear_system_contains("2*x + y = 5;x - y = 1", "x,y", {"\"x\":\"2\"", "\"y\":\"1\""});
     expect_linear_system_error("x + y = 1;x + y = 2", "x,y", MATHSDK_STATUS_NOT_IMPLEMENTED);
