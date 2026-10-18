@@ -4,13 +4,34 @@ All notable changes to MathSDK are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- `math_sdk_solve` no longer returns roots that make a denominator zero.
+- `math_sdk_series` no longer includes the term of the same degree as its
+  `O` term.
+
+### Changed
+
+- `math_sdk_solve` factors out rational roots of cubic and higher
+  polynomials before falling back to SymEngine, so such roots come back
+  exact (`1`, `2`, `3`) instead of as nested radicals.
+
 ### Added
 
-- `math_sdk_evaluate_steps`: reduction trace for the same arithmetic subset
-  `math_sdk_evaluate` covers, as a JSON array of `{before, after, rule}`
-  steps. Cross-checked against `math_sdk_evaluate`'s own result before
-  returning; disagreement is `MATHSDK_STATUS_INTERNAL_ERROR`, never a
-  silently wrong trace.
+- Step-by-step variants of every operation: `math_sdk_substitute_steps`,
+  `math_sdk_derivative_steps`, `math_sdk_solve_steps`,
+  `math_sdk_solve_linear_system_steps`, `math_sdk_limit_steps`,
+  `math_sdk_integral_steps`, `math_sdk_series_steps`,
+  `math_sdk_matrix_op_steps` and `math_sdk_ode_solve_separable_steps`. Each
+  writes the same `out_result` and status as its plain counterpart, plus a
+  JSON array of `{before, after, rule}` steps in `out_steps`. The plain and
+  step variants share one implementation, so they cannot drift apart. A
+  detailed trace that does not apply falls back to a single step; a
+  successful computation never fails because of its explanation.
+- `math_sdk_evaluate_steps`: reduction trace for anything
+  `math_sdk_evaluate` accepts, as a JSON array of `{before, after, rule}`
+  steps. Each subexpression is reduced by SymEngine, so the trace always
+  ends on `math_sdk_evaluate`'s own result.
 - `math_sdk_substitute`: substitutes a symbol with a value (numeric or
   symbolic) in an expression, then canonicalizes.
 - `math_sdk_evaluate_numeric`: evaluates an expression to a `double`. No

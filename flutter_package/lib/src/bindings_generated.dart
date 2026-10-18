@@ -59,6 +59,23 @@ class MathSdkBindings {
         )
       >();
 
+  /// Step-by-step variants.
+  ///
+  /// Every `math_sdk_<operation>_steps` function takes the same inputs as
+  /// `math_sdk_<operation>`, writes the exact same `out_result` and returns the
+  /// same status, and on success also writes `out_steps`: a JSON array of
+  /// `{"rule", "before", "after"}` objects describing how the result was
+  /// reached, in order. Free it with `math_sdk_free_string`.
+  ///
+  /// `rule` is a stable snake_case identifier such as `power_rule`,
+  /// `quotient_rule`, `discriminant` or `cofactor_expansion`. `before` and
+  /// `after` use MathSDK's expression syntax, extended with `lhs = rhs`,
+  /// comma-separated lists, `Derivative(f, x)`, `Integral(f, x)`,
+  /// `Integral(f, x, a, b)`, `Limit(f, x, a)`, `Matrix([[a, b], [c, d]])`,
+  /// `det(M)`, `adj(M)`, `transpose(M)` and `EmptySet`.
+  ///
+  /// The trace is always non-empty. When an input falls outside the detailed
+  /// rule set, the trace is a single step from the input to the result.
   MathSdkStatus math_sdk_evaluate_steps(
     ffi.Pointer<ffi.Char> expression,
     ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
@@ -121,6 +138,51 @@ class MathSdkBindings {
           ffi.Pointer<ffi.Char>,
           ffi.Pointer<ffi.Char>,
           ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
+  MathSdkStatus math_sdk_substitute_steps(
+    ffi.Pointer<ffi.Char> expression,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Char> value,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_substitute_steps(
+        expression,
+        variable,
+        value,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_substitute_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_substitute_steps');
+  late final _math_sdk_substitute_steps = _math_sdk_substitute_stepsPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
         )
@@ -190,6 +252,51 @@ class MathSdkBindings {
         )
       >();
 
+  MathSdkStatus math_sdk_derivative_steps(
+    ffi.Pointer<ffi.Char> expression,
+    ffi.Pointer<ffi.Char> variable,
+    int order,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_derivative_steps(
+        expression,
+        variable,
+        order,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_derivative_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Int,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_derivative_steps');
+  late final _math_sdk_derivative_steps = _math_sdk_derivative_stepsPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          int,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
   MathSdkStatus math_sdk_solve(
     ffi.Pointer<ffi.Char> equation,
     ffi.Pointer<ffi.Char> variable,
@@ -217,6 +324,47 @@ class MathSdkBindings {
         int Function(
           ffi.Pointer<ffi.Char>,
           ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
+  MathSdkStatus math_sdk_solve_steps(
+    ffi.Pointer<ffi.Char> equation,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_solve_steps(
+        equation,
+        variable,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_solve_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_solve_steps');
+  late final _math_sdk_solve_steps = _math_sdk_solve_stepsPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
         )
@@ -259,6 +407,48 @@ class MathSdkBindings {
         )
       >();
 
+  MathSdkStatus math_sdk_solve_linear_system_steps(
+    ffi.Pointer<ffi.Char> equations,
+    ffi.Pointer<ffi.Char> variables,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_solve_linear_system_steps(
+        equations,
+        variables,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_solve_linear_system_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_solve_linear_system_steps');
+  late final _math_sdk_solve_linear_system_steps =
+      _math_sdk_solve_linear_system_stepsPtr
+          .asFunction<
+            int Function(
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            )
+          >();
+
   MathSdkStatus math_sdk_limit(
     ffi.Pointer<ffi.Char> expression,
     ffi.Pointer<ffi.Char> variable,
@@ -299,6 +489,55 @@ class MathSdkBindings {
           ffi.Pointer<ffi.Char>,
           ffi.Pointer<ffi.Char>,
           int,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
+  MathSdkStatus math_sdk_limit_steps(
+    ffi.Pointer<ffi.Char> expression,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Char> target,
+    int direction,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_limit_steps(
+        expression,
+        variable,
+        target,
+        direction,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_limit_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Int,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_limit_steps');
+  late final _math_sdk_limit_steps = _math_sdk_limit_stepsPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          int,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
         )
@@ -349,6 +588,55 @@ class MathSdkBindings {
         )
       >();
 
+  MathSdkStatus math_sdk_integral_steps(
+    ffi.Pointer<ffi.Char> expression,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Char> lower_bound,
+    ffi.Pointer<ffi.Char> upper_bound,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_integral_steps(
+        expression,
+        variable,
+        lower_bound,
+        upper_bound,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_integral_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_integral_steps');
+  late final _math_sdk_integral_steps = _math_sdk_integral_stepsPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
   MathSdkStatus math_sdk_series(
     ffi.Pointer<ffi.Char> expression,
     ffi.Pointer<ffi.Char> variable,
@@ -394,6 +682,55 @@ class MathSdkBindings {
         )
       >();
 
+  MathSdkStatus math_sdk_series_steps(
+    ffi.Pointer<ffi.Char> expression,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Char> around_point,
+    int order,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_series_steps(
+        expression,
+        variable,
+        around_point,
+        order,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_series_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Int,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_series_steps');
+  late final _math_sdk_series_steps = _math_sdk_series_stepsPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          int,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
   MathSdkStatus math_sdk_matrix_op(
     ffi.Pointer<ffi.Char> operation,
     ffi.Pointer<ffi.Char> matrix_a,
@@ -424,6 +761,51 @@ class MathSdkBindings {
           ffi.Pointer<ffi.Char>,
           ffi.Pointer<ffi.Char>,
           ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
+  MathSdkStatus math_sdk_matrix_op_steps(
+    ffi.Pointer<ffi.Char> operation,
+    ffi.Pointer<ffi.Char> matrix_a,
+    ffi.Pointer<ffi.Char> matrix_b,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_matrix_op_steps(
+        operation,
+        matrix_a,
+        matrix_b,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_matrix_op_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_matrix_op_steps');
+  late final _math_sdk_matrix_op_steps = _math_sdk_matrix_op_stepsPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
         )
@@ -473,6 +855,56 @@ class MathSdkBindings {
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
         )
       >();
+
+  MathSdkStatus math_sdk_ode_solve_separable_steps(
+    ffi.Pointer<ffi.Char> f_of_x,
+    ffi.Pointer<ffi.Char> g_of_y,
+    ffi.Pointer<ffi.Char> x_variable,
+    ffi.Pointer<ffi.Char> y_variable,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_ode_solve_separable_steps(
+        f_of_x,
+        g_of_y,
+        x_variable,
+        y_variable,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_ode_solve_separable_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_ode_solve_separable_steps');
+  late final _math_sdk_ode_solve_separable_steps =
+      _math_sdk_ode_solve_separable_stepsPtr
+          .asFunction<
+            int Function(
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            )
+          >();
 
   void math_sdk_free_string(ffi.Pointer<ffi.Char> value) {
     return _math_sdk_free_string(value);

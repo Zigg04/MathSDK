@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.0
+
+- **Step-by-step solutions for every operation.** Each call now has a
+  `*Steps` variant returning the same result plus a JSON trace of
+  `{before, after, rule}` steps, and a typed `*WithSteps` variant in
+  `MathSdkTyped` that parses the trace into `MathStep`s:
+  `substitute`, `derivative`, `solve` (`solveRootsWithSteps`),
+  `solveLinearSystem` (`solveSystemWithSteps`), `limit`, `integral`,
+  `series`, `matrixOp` and `odeSolveSeparable`. Rules are stable
+  snake_case names such as `power_rule`, `chain_rule`, `quotient_rule`,
+  `discriminant`, `quadratic_formula`, `rational_root_test`,
+  `cramer_rule`, `cofactor_expansion` and `direct_substitution`. The trace
+  is never empty: input outside the detailed rules gets a single step.
+- `evaluateSteps` / `evaluateWithSteps` now trace any expression
+  `evaluate` accepts, including symbols, constants and functions, instead
+  of throwing `MATHSDK_STATUS_NOT_IMPLEMENTED` outside plain arithmetic.
+  Steps that only reorder terms are no longer reported.
+- **Fixed: `solve` returned roots that make a denominator zero**, such as
+  `x = 1` for `(x^2 - 1)/(x - 1) = 0`. They are now discarded.
+- **Fixed: `series` included the term of the same degree as its `O` term**,
+  e.g. `exp(x)` with `order: 3` returned `... + (1/6)*x**3 + O(x**3)`. It now
+  stops below the `O` term.
+- `solve` now returns exact rational roots for cubic and higher
+  polynomials when every factor has one, e.g. `1, 2, 3` for
+  `x^3 - 6*x^2 + 11*x - 6 = 0` instead of nested Cardano radicals.
+
 ## 0.2.1
 
 - **Fixed: `solve` and `solveRoots` reported no solution for equations the

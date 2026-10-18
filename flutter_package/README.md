@@ -38,11 +38,25 @@ inverse[(row: 0, column: 0)];                             // '-2'
 
 final (result, steps) = sdk.evaluateWithSteps('2 + 3 * 4');
 steps.first.rule;                                         // 'multiply'
+
+final (derivative, rules) = sdk.derivativeWithSteps(
+  expression: '3*x^2 + sin(2*x)',
+  variable: 'x',
+);
+rules.map((step) => step.rule);
+// (power_rule, constant_multiple, constant_multiple, chain_rule, sum_rule)
 ```
+
+Every operation has a step-by-step variant: `substituteWithSteps`,
+`derivativeWithSteps`, `solveRootsWithSteps`, `solveSystemWithSteps`,
+`limitWithSteps`, `integralWithSteps`, `seriesWithSteps`,
+`matrixOpWithSteps` and `odeSolveSeparableWithSteps`. Each returns exactly
+what the plain call returns, plus the `MathStep`s that led there. The raw
+`*Steps` methods return the trace as JSON.
 
 Entries stay as strings because they are exact values — `3/2` and `x + 1` do
 not survive a `double`. The original `solve`, `solveLinearSystem`, `matrixOp`,
-and `evaluateSteps` still return the raw strings.
+and the `*Steps` methods still return the raw strings.
 
 Every call throws a `MathSdkException` (carrying a typed `MathSdkStatus`)
 on failure instead of returning an error code — check `status` to

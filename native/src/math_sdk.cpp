@@ -29,7 +29,7 @@
 #include <symengine/symengine_exception.h>
 #include <symengine/test_visitors.h>
 
-#include "arithmetic_steps.h"
+#include "steps.h"
 #include "symbolic_integral.h"
 
 #ifndef MATHSDK_VERSION
@@ -38,6 +38,8 @@
 
 namespace
 {
+
+using mathsdk::StepTrace;
 
 char *copy_string(const char *value) noexcept
 {
@@ -89,6 +91,75 @@ MathSdkStatus map_symengine_status(symengine_exceptions_t status) noexcept
     default:
         return MATHSDK_STATUS_INTERNAL_ERROR;
     }
+}
+
+// Records how `after` was reached from `before`. A detailed trace that
+// fails or comes out empty falls back to a single step, so a successful
+// computation never loses its result to its explanation.
+template <class Detail>
+void explain(
+    StepTrace *trace,
+    const char *rule,
+    const std::string &before,
+    const std::string &after,
+    Detail &&detail
+) noexcept
+{
+    if (trace == nullptr) {
+        return;
+    }
+    try {
+        detail(*trace);
+    } catch (...) {
+        trace->clear();
+    }
+    if (trace->empty()) {
+        try {
+            trace->add(mathsdk::same_text(before, after) ? "identity" : rule, before, after, true);
+        } catch (...) {
+        }
+    }
+}
+
+// Runs `compute` with a fresh trace and returns that trace in `out_steps`
+// alongside the result `compute` wrote.
+template <class Compute>
+MathSdkStatus with_steps(
+    char **out_result,
+    char **out_steps,
+    char **out_error,
+    Compute &&compute
+) noexcept
+{
+    if (out_result == nullptr || out_steps == nullptr || out_error == nullptr) {
+        return MATHSDK_STATUS_INVALID_ARGUMENT;
+    }
+    *out_steps = nullptr;
+
+    try {
+        StepTrace trace;
+        const auto status = compute(&trace);
+        if (status != MATHSDK_STATUS_OK) {
+            return status;
+        }
+        const auto json = trace.to_json();
+        *out_steps = copy_string(json.c_str());
+    } catch (...) {
+    }
+    if (*out_steps == nullptr) {
+        std::free(*out_result);
+        *out_result = nullptr;
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error);
+    }
+    return MATHSDK_STATUS_OK;
+}
+
+MathSdkStatus write_result(const std::string &result, char **out_result, char **out_error) noexcept
+{
+    *out_result = copy_string(result.c_str());
+    return *out_result == nullptr
+        ? write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error)
+        : MATHSDK_STATUS_OK;
 }
 
 MathSdkStatus symengine_canonicalize(
@@ -207,17 +278,11 @@ std::string serialize_matrix(const SymEngine::DenseMatrix &matrix)
     return result;
 }
 
-} // namespace
-
-const char *math_sdk_version(void) noexcept
-{
-    return MATHSDK_VERSION;
-}
-
-MathSdkStatus math_sdk_evaluate(
+MathSdkStatus compute_evaluate(
     const char *expression,
     char **out_result,
-    char **out_error
+    char **out_error,
+    StepTrace *trace
 ) noexcept
 {
     if (out_result == nullptr || out_error == nullptr) {
@@ -241,92 +306,19 @@ MathSdkStatus math_sdk_evaluate(
         return status;
     }
 
-    *out_result = copy_string(canonical.c_str());
-    if (*out_result == nullptr) {
-        return write_error(
-            MATHSDK_STATUS_INTERNAL_ERROR,
-            "Unable to allocate result",
-            out_error
-        );
-    }
-    return MATHSDK_STATUS_OK;
+    explain(trace, "simplify", expression, canonical, [&](StepTrace &steps) {
+        mathsdk::trace_evaluation(expression, canonical, steps);
+    });
+    return write_result(canonical, out_result, out_error);
 }
 
-MathSdkStatus math_sdk_evaluate_steps(
-    const char *expression,
-    char **out_result,
-    char **out_steps,
-    char **out_error
-) noexcept
-{
-    if (out_result == nullptr || out_steps == nullptr || out_error == nullptr) {
-        return MATHSDK_STATUS_INVALID_ARGUMENT;
-    }
-
-    *out_result = nullptr;
-    *out_steps = nullptr;
-    *out_error = nullptr;
-
-    if (is_blank(expression)) {
-        return write_error(
-            MATHSDK_STATUS_INVALID_ARGUMENT,
-            "Expression cannot be empty",
-            out_error
-        );
-    }
-
-    std::string canonical;
-    const auto canonical_status = symengine_canonicalize(expression, canonical, out_error);
-    if (canonical_status != MATHSDK_STATUS_OK) {
-        return canonical_status;
-    }
-
-    std::string steps_json;
-    std::string steps_final_result;
-    try {
-        steps_json = mathsdk::arithmetic_steps_to_json(expression, steps_final_result);
-    } catch (const mathsdk::ArithmeticStepsError &error) {
-        return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, error.what(), out_error);
-    } catch (const std::exception &error) {
-        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
-    } catch (...) {
-        return write_error(
-            MATHSDK_STATUS_INTERNAL_ERROR,
-            "Unknown native error",
-            out_error
-        );
-    }
-
-    if (canonical != steps_final_result) {
-        return write_error(
-            MATHSDK_STATUS_INTERNAL_ERROR,
-            "Step trace result disagrees with the canonical evaluation",
-            out_error
-        );
-    }
-
-    *out_result = copy_string(canonical.c_str());
-    *out_steps = copy_string(steps_json.c_str());
-    if (*out_result == nullptr || *out_steps == nullptr) {
-        std::free(*out_result);
-        std::free(*out_steps);
-        *out_result = nullptr;
-        *out_steps = nullptr;
-        return write_error(
-            MATHSDK_STATUS_INTERNAL_ERROR,
-            "Unable to allocate result",
-            out_error
-        );
-    }
-    return MATHSDK_STATUS_OK;
-}
-
-MathSdkStatus math_sdk_substitute(
+MathSdkStatus compute_substitute(
     const char *expression,
     const char *variable,
     const char *value,
     char **out_result,
-    char **out_error
+    char **out_error,
+    StepTrace *trace
 ) noexcept
 {
     if (out_result == nullptr || out_error == nullptr) {
@@ -367,11 +359,16 @@ MathSdkStatus math_sdk_substitute(
         }
 
         const auto result = substituted->__str__();
-        *out_result = copy_string(result.c_str());
-        if (*out_result == nullptr) {
-            return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error);
-        }
-        return MATHSDK_STATUS_OK;
+        explain(trace, "substitute", mathsdk::str(parsed_expr), result, [&](StepTrace &steps) {
+            const auto replaced = mathsdk::replace_symbol(
+                mathsdk::str(parsed_expr),
+                mathsdk::str(parsed_var),
+                mathsdk::str(parsed_value)
+            );
+            steps.add("substitute", mathsdk::str(parsed_expr), replaced, true);
+            mathsdk::trace_evaluation(replaced, result, steps);
+        });
+        return write_result(result, out_result, out_error);
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
@@ -381,61 +378,13 @@ MathSdkStatus math_sdk_substitute(
     }
 }
 
-MathSdkStatus math_sdk_evaluate_numeric(
-    const char *expression,
-    double *out_result,
-    char **out_error
-) noexcept
-{
-    if (out_result == nullptr || out_error == nullptr) {
-        return MATHSDK_STATUS_INVALID_ARGUMENT;
-    }
-
-    *out_result = 0.0;
-    *out_error = nullptr;
-
-    if (is_blank(expression)) {
-        return write_error(
-            MATHSDK_STATUS_INVALID_ARGUMENT,
-            "Expression cannot be empty",
-            out_error
-        );
-    }
-
-    SymEngine::RCP<const SymEngine::Basic> parsed;
-    try {
-        parsed = SymEngine::parse(expression);
-    } catch (SymEngine::SymEngineException &error) {
-        return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
-    } catch (const std::exception &error) {
-        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
-    } catch (...) {
-        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
-    }
-
-    if (SymEngine::eq(*parsed, *SymEngine::ComplexInf)) {
-        return write_error(MATHSDK_STATUS_DIVISION_BY_ZERO, "Division by zero", out_error);
-    }
-    if (SymEngine::eq(*parsed, *SymEngine::Nan)) {
-        return write_error(MATHSDK_STATUS_DOMAIN_ERROR, "Expression is undefined", out_error);
-    }
-
-    try {
-        *out_result = SymEngine::eval_double(*parsed);
-        return MATHSDK_STATUS_OK;
-    } catch (const std::exception &error) {
-        return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, error.what(), out_error);
-    } catch (...) {
-        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
-    }
-}
-
-MathSdkStatus math_sdk_derivative(
+MathSdkStatus compute_derivative(
     const char *expression,
     const char *variable,
     int order,
     char **out_result,
-    char **out_error
+    char **out_error,
+    StepTrace *trace
 ) noexcept
 {
     if (out_result == nullptr || out_error == nullptr) {
@@ -478,11 +427,14 @@ MathSdkStatus math_sdk_derivative(
         }
 
         const auto result = derived->__str__();
-        *out_result = copy_string(result.c_str());
-        if (*out_result == nullptr) {
-            return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error);
-        }
-        return MATHSDK_STATUS_OK;
+        explain(
+            trace,
+            "differentiate",
+            mathsdk::derivative_str(parsed_expr, symbol),
+            result,
+            [&](StepTrace &steps) { mathsdk::trace_derivative(parsed_expr, symbol, order, steps); }
+        );
+        return write_result(result, out_result, out_error);
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
@@ -492,11 +444,12 @@ MathSdkStatus math_sdk_derivative(
     }
 }
 
-MathSdkStatus math_sdk_solve(
+MathSdkStatus compute_solve(
     const char *equation,
     const char *variable,
     char **out_result,
-    char **out_error
+    char **out_error,
+    StepTrace *trace
 ) noexcept
 {
     if (out_result == nullptr || out_error == nullptr) {
@@ -541,30 +494,52 @@ MathSdkStatus math_sdk_solve(
         }
         const auto solution_set = SymEngine::solve(zero_form, symbol);
 
-        if (SymEngine::is_a<SymEngine::EmptySet>(*solution_set)) {
-            *out_result = copy_string("[]");
-            return *out_result == nullptr
-                ? write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error)
-                : MATHSDK_STATUS_OK;
-        }
-        if (!SymEngine::is_a<SymEngine::FiniteSet>(*solution_set)) {
-            return write_error(
-                MATHSDK_STATUS_NOT_IMPLEMENTED,
-                "Solution set is infinite or symbolic; only finite root sets are supported",
-                out_error
-            );
+        std::vector<mathsdk::Expr> roots;
+        if (!SymEngine::is_a<SymEngine::EmptySet>(*solution_set)) {
+            if (!SymEngine::is_a<SymEngine::FiniteSet>(*solution_set)) {
+                return write_error(
+                    MATHSDK_STATUS_NOT_IMPLEMENTED,
+                    "Solution set is infinite or symbolic; only finite root sets are supported",
+                    out_error
+                );
+            }
+            for (const auto &root : solution_set->get_args()) {
+                roots.push_back(root);
+            }
         }
 
-        boost::json::array roots;
-        for (const auto &root : solution_set->get_args()) {
-            roots.push_back(boost::json::string(root->__str__()));
+        // Cardano's formula buries rational roots of cubics and quartics in
+        // nested radicals; factoring them out first returns `1, 2, 3`.
+        const auto expanded = SymEngine::expand(numerator);
+        std::vector<mathsdk::Expr> factored;
+        if (mathsdk::polynomial_degree(expanded, symbol) >= 3
+            && mathsdk::factor_polynomial_roots(expanded, symbol, factored, nullptr)) {
+            roots = factored;
         }
-        const auto result = boost::json::serialize(roots);
-        *out_result = copy_string(result.c_str());
-        if (*out_result == nullptr) {
-            return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error);
+        // A root of the numerator that also zeroes the denominator is not a
+        // solution of the original equation.
+        std::vector<mathsdk::Expr> valid;
+        for (const auto &root : mathsdk::distinct_roots(roots)) {
+            const SymEngine::map_basic_basic at{{symbol, root}};
+            if (!mathsdk::equivalent(SymEngine::subs(denominator, at), SymEngine::zero)) {
+                valid.push_back(root);
+            }
         }
-        return MATHSDK_STATUS_OK;
+        roots = valid;
+
+        explain(
+            trace,
+            "solve",
+            std::string(equation),
+            mathsdk::roots_str(symbol, roots),
+            [&](StepTrace &steps) { mathsdk::trace_solve(equation, symbol, zero_form, roots, steps); }
+        );
+
+        boost::json::array json_roots;
+        for (const auto &root : roots) {
+            json_roots.push_back(boost::json::string(root->__str__()));
+        }
+        return write_result(boost::json::serialize(json_roots), out_result, out_error);
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
@@ -574,11 +549,12 @@ MathSdkStatus math_sdk_solve(
     }
 }
 
-MathSdkStatus math_sdk_solve_linear_system(
+MathSdkStatus compute_solve_linear_system(
     const char *equations,
     const char *variables,
     char **out_result,
-    char **out_error
+    char **out_error,
+    StepTrace *trace
 ) noexcept
 {
     if (out_result == nullptr || out_error == nullptr) {
@@ -639,15 +615,15 @@ MathSdkStatus math_sdk_solve_linear_system(
         }
 
         boost::json::object result_obj;
+        std::string summary;
         for (std::size_t i = 0; i < symbols.size(); ++i) {
             result_obj[symbols[i]->get_name()] = solution[i]->__str__();
+            summary += (i == 0 ? "" : ", ") + symbols[i]->get_name() + " = " + solution[i]->__str__();
         }
-        const auto result = boost::json::serialize(result_obj);
-        *out_result = copy_string(result.c_str());
-        if (*out_result == nullptr) {
-            return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error);
-        }
-        return MATHSDK_STATUS_OK;
+        explain(trace, "solve_system", std::string(equations), summary, [&](StepTrace &steps) {
+            mathsdk::trace_linear_system(split(equations, ';'), system, symbols, solution, steps);
+        });
+        return write_result(boost::json::serialize(result_obj), out_result, out_error);
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
@@ -657,13 +633,14 @@ MathSdkStatus math_sdk_solve_linear_system(
     }
 }
 
-MathSdkStatus math_sdk_limit(
+MathSdkStatus compute_limit(
     const char *expression,
     const char *variable,
     const char *target,
     int direction,
     char **out_result,
-    char **out_error
+    char **out_error,
+    StepTrace *trace
 ) noexcept
 {
     if (out_result == nullptr || out_error == nullptr) {
@@ -708,6 +685,20 @@ MathSdkStatus math_sdk_limit(
         constexpr unsigned prec = 12;
         const auto series = SymEngine::UnivariateSeries::series(shifted, h->get_name(), prec);
 
+        const auto explained = [&](const std::string &result) {
+            explain(
+                trace,
+                "limit",
+                "Limit(" + mathsdk::str(parsed_expr) + ", " + symbol->get_name() + ", "
+                    + mathsdk::str(target_value) + ")",
+                result,
+                [&](StepTrace &steps) {
+                    mathsdk::trace_limit(parsed_expr, symbol, target_value, result, steps);
+                }
+            );
+            return write_result(result, out_result, out_error);
+        };
+
         constexpr int min_order = -6;
         for (int order = min_order; order < static_cast<int>(prec); ++order) {
             const auto coeff = series->get_coeff(order);
@@ -715,17 +706,10 @@ MathSdkStatus math_sdk_limit(
                 continue;
             }
             if (order == 0) {
-                const auto result = coeff->__str__();
-                *out_result = copy_string(result.c_str());
-                return *out_result == nullptr
-                    ? write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error)
-                    : MATHSDK_STATUS_OK;
+                return explained(coeff->__str__());
             }
             if (order > 0) {
-                *out_result = copy_string("0");
-                return *out_result == nullptr
-                    ? write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error)
-                    : MATHSDK_STATUS_OK;
+                return explained("0");
             }
 
             if (direction == 0 && order % 2 != 0) {
@@ -738,10 +722,7 @@ MathSdkStatus math_sdk_limit(
             const auto coeff_sign = SymEngine::eval_double(*coeff) >= 0.0 ? 1 : -1;
             const auto side_sign = (order % 2 != 0 && direction == -1) ? -1 : 1;
             const auto is_positive = (coeff_sign * side_sign) > 0;
-            *out_result = copy_string(is_positive ? "oo" : "-oo");
-            return *out_result == nullptr
-                ? write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error)
-                : MATHSDK_STATUS_OK;
+            return explained(is_positive ? "oo" : "-oo");
         }
 
         return write_error(
@@ -760,13 +741,14 @@ MathSdkStatus math_sdk_limit(
     }
 }
 
-MathSdkStatus math_sdk_integral(
+MathSdkStatus compute_integral(
     const char *expression,
     const char *variable,
     const char *lower_bound,
     const char *upper_bound,
     char **out_result,
-    char **out_error
+    char **out_error,
+    StepTrace *trace
 ) noexcept
 {
     if (out_result == nullptr || out_error == nullptr) {
@@ -805,7 +787,12 @@ MathSdkStatus math_sdk_integral(
         }
         const auto symbol = SymEngine::rcp_static_cast<const SymEngine::Symbol>(parsed_var);
 
-        const auto antiderivative = mathsdk::try_integrate(parsed_expr, symbol);
+        StepTrace antiderivative_steps;
+        const auto antiderivative = mathsdk::try_integrate(
+            parsed_expr,
+            symbol,
+            trace == nullptr ? nullptr : &antiderivative_steps
+        );
         if (antiderivative.is_null()) {
             return write_error(
                 MATHSDK_STATUS_NOT_IMPLEMENTED,
@@ -814,13 +801,15 @@ MathSdkStatus math_sdk_integral(
                 out_error
             );
         }
+        const auto integral = mathsdk::integral_str(parsed_expr, symbol);
 
         if (!has_lower) {
             const auto result = antiderivative->__str__() + " + C";
-            *out_result = copy_string(result.c_str());
-            return *out_result == nullptr
-                ? write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error)
-                : MATHSDK_STATUS_OK;
+            explain(trace, "integrate", integral, result, [&](StepTrace &steps) {
+                steps = antiderivative_steps;
+                steps.add("add_constant", antiderivative->__str__(), result, true);
+            });
+            return write_result(result, out_result, out_error);
         }
 
         const auto lower = SymEngine::parse(lower_bound);
@@ -873,10 +862,38 @@ MathSdkStatus math_sdk_integral(
         }
 
         const auto result = definite_value->__str__();
-        *out_result = copy_string(result.c_str());
-        return *out_result == nullptr
-            ? write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error)
-            : MATHSDK_STATUS_OK;
+        explain(
+            trace,
+            "integrate",
+            "Integral(" + mathsdk::str(parsed_expr) + ", " + symbol->get_name() + ", "
+                + mathsdk::str(lower) + ", " + mathsdk::str(upper) + ")",
+            result,
+            [&](StepTrace &steps) {
+                steps = antiderivative_steps;
+                const auto name = symbol->get_name();
+                const auto f = antiderivative->__str__();
+                steps.add(
+                    "evaluate_upper_bound",
+                    mathsdk::replace_symbol(f, name, mathsdk::str(upper)),
+                    mathsdk::str(value_at_upper),
+                    true
+                );
+                steps.add(
+                    "evaluate_lower_bound",
+                    mathsdk::replace_symbol(f, name, mathsdk::str(lower)),
+                    mathsdk::str(value_at_lower),
+                    true
+                );
+                steps.add(
+                    "subtract_bounds",
+                    mathsdk::wrap(mathsdk::str(value_at_upper)) + " - "
+                        + mathsdk::wrap(mathsdk::str(value_at_lower)),
+                    result,
+                    true
+                );
+            }
+        );
+        return write_result(result, out_result, out_error);
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
@@ -886,13 +903,14 @@ MathSdkStatus math_sdk_integral(
     }
 }
 
-MathSdkStatus math_sdk_series(
+MathSdkStatus compute_series(
     const char *expression,
     const char *variable,
     const char *around_point,
     int order,
     char **out_result,
-    char **out_error
+    char **out_error,
+    StepTrace *trace
 ) noexcept
 {
     if (out_result == nullptr || out_error == nullptr) {
@@ -943,7 +961,7 @@ MathSdkStatus math_sdk_series(
 
         SymEngine::RCP<const SymEngine::Basic> expansion = SymEngine::zero;
         for (const auto &[exponent, coefficient] : series->as_dict()) {
-            if (exponent < 0 || exponent >= static_cast<int>(prec)) {
+            if (exponent < 0 || exponent >= order) {
                 continue;
             }
             const auto term = SymEngine::mul(coefficient, SymEngine::pow(offset, SymEngine::integer(exponent)));
@@ -955,10 +973,10 @@ MathSdkStatus math_sdk_series(
             ? order_term
             : expansion->__str__() + " + " + order_term;
 
-        *out_result = copy_string(result.c_str());
-        return *out_result == nullptr
-            ? write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error)
-            : MATHSDK_STATUS_OK;
+        explain(trace, "series_expansion", mathsdk::str(parsed_expr), result, [&](StepTrace &steps) {
+            mathsdk::trace_series(parsed_expr, symbol, point, order, expansion, result, steps);
+        });
+        return write_result(result, out_result, out_error);
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
@@ -968,12 +986,13 @@ MathSdkStatus math_sdk_series(
     }
 }
 
-MathSdkStatus math_sdk_matrix_op(
+MathSdkStatus compute_matrix_op(
     const char *operation,
     const char *matrix_a,
     const char *matrix_b,
     char **out_result,
-    char **out_error
+    char **out_error,
+    StepTrace *trace
 ) noexcept
 {
     if (out_result == nullptr || out_error == nullptr) {
@@ -1003,6 +1022,12 @@ MathSdkStatus math_sdk_matrix_op(
 
     try {
         const auto a = parse_matrix(matrix_a);
+        const auto finish = [&](const std::string &result, const std::string &shown, const SymEngine::DenseMatrix *b) {
+            explain(trace, op.c_str(), mathsdk::matrix_str(a), shown, [&](StepTrace &steps) {
+                mathsdk::trace_matrix_op(op, a, b, shown, steps);
+            });
+            return write_result(result, out_result, out_error);
+        };
 
         if (op == "determinant") {
             if (!a.is_square()) {
@@ -1013,10 +1038,7 @@ MathSdkStatus math_sdk_matrix_op(
                 );
             }
             const auto result = a.det()->__str__();
-            *out_result = copy_string(result.c_str());
-            return *out_result == nullptr
-                ? write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error)
-                : MATHSDK_STATUS_OK;
+            return finish(result, result, nullptr);
         }
 
         if (op == "inverse") {
@@ -1036,21 +1058,13 @@ MathSdkStatus math_sdk_matrix_op(
             }
             SymEngine::DenseMatrix result(a.nrows(), a.ncols());
             a.inv(result);
-            const auto serialized = serialize_matrix(result);
-            *out_result = copy_string(serialized.c_str());
-            return *out_result == nullptr
-                ? write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error)
-                : MATHSDK_STATUS_OK;
+            return finish(serialize_matrix(result), mathsdk::matrix_str(result), nullptr);
         }
 
         if (op == "transpose") {
             SymEngine::DenseMatrix result(a.ncols(), a.nrows());
             a.transpose(result);
-            const auto serialized = serialize_matrix(result);
-            *out_result = copy_string(serialized.c_str());
-            return *out_result == nullptr
-                ? write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error)
-                : MATHSDK_STATUS_OK;
+            return finish(serialize_matrix(result), mathsdk::matrix_str(result), nullptr);
         }
 
         if (op == "add") {
@@ -1064,11 +1078,7 @@ MathSdkStatus math_sdk_matrix_op(
             }
             SymEngine::DenseMatrix result(a.nrows(), a.ncols());
             a.add_matrix(b, result);
-            const auto serialized = serialize_matrix(result);
-            *out_result = copy_string(serialized.c_str());
-            return *out_result == nullptr
-                ? write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error)
-                : MATHSDK_STATUS_OK;
+            return finish(serialize_matrix(result), mathsdk::matrix_str(result), &b);
         }
 
         if (op == "multiply") {
@@ -1082,11 +1092,7 @@ MathSdkStatus math_sdk_matrix_op(
             }
             SymEngine::DenseMatrix result(a.nrows(), b.ncols());
             a.mul_matrix(b, result);
-            const auto serialized = serialize_matrix(result);
-            *out_result = copy_string(serialized.c_str());
-            return *out_result == nullptr
-                ? write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error)
-                : MATHSDK_STATUS_OK;
+            return finish(serialize_matrix(result), mathsdk::matrix_str(result), &b);
         }
 
         return write_error(
@@ -1105,13 +1111,14 @@ MathSdkStatus math_sdk_matrix_op(
     }
 }
 
-MathSdkStatus math_sdk_ode_solve_separable(
+MathSdkStatus compute_ode_solve_separable(
     const char *f_of_x,
     const char *g_of_y,
     const char *x_variable,
     const char *y_variable,
     char **out_result,
-    char **out_error
+    char **out_error,
+    StepTrace *trace
 ) noexcept
 {
     if (out_result == nullptr || out_error == nullptr) {
@@ -1158,8 +1165,10 @@ MathSdkStatus math_sdk_ode_solve_separable(
                 out_error
             );
         }
+        StepTrace integration_steps;
+        auto *integration_trace = trace == nullptr ? nullptr : &integration_steps;
         const auto inverse_g = SymEngine::div(SymEngine::one, parsed_g);
-        const auto y_side = mathsdk::try_integrate(inverse_g, y);
+        const auto y_side = mathsdk::try_integrate(inverse_g, y, integration_trace);
         if (y_side.is_null()) {
             return write_error(
                 MATHSDK_STATUS_NOT_IMPLEMENTED,
@@ -1170,7 +1179,7 @@ MathSdkStatus math_sdk_ode_solve_separable(
         }
 
         const auto parsed_f = SymEngine::parse(f_of_x);
-        const auto x_side = mathsdk::try_integrate(parsed_f, x);
+        const auto x_side = mathsdk::try_integrate(parsed_f, x, integration_trace);
         if (x_side.is_null()) {
             return write_error(
                 MATHSDK_STATUS_NOT_IMPLEMENTED,
@@ -1181,10 +1190,16 @@ MathSdkStatus math_sdk_ode_solve_separable(
         }
 
         const auto result = y_side->__str__() + " = " + x_side->__str__() + " + C";
-        *out_result = copy_string(result.c_str());
-        return *out_result == nullptr
-            ? write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unable to allocate result", out_error)
-            : MATHSDK_STATUS_OK;
+        const auto equation = "Derivative(" + y->get_name() + ", " + x->get_name() + ") = "
+            + mathsdk::wrap(mathsdk::str(parsed_f)) + "*" + mathsdk::wrap(mathsdk::str(parsed_g));
+        const auto separated = mathsdk::integral_str(inverse_g, y) + " = "
+            + mathsdk::integral_str(parsed_f, x);
+        explain(trace, "separate_and_integrate", equation, result, [&](StepTrace &steps) {
+            steps.add("separate_variables", equation, separated, true);
+            steps.append(integration_steps);
+            steps.add("integrate_both_sides", separated, result, true);
+        });
+        return write_result(result, out_result, out_error);
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
@@ -1192,6 +1207,312 @@ MathSdkStatus math_sdk_ode_solve_separable(
     } catch (...) {
         return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
     }
+}
+
+} // namespace
+
+const char *math_sdk_version(void) noexcept
+{
+    return MATHSDK_VERSION;
+}
+
+MathSdkStatus math_sdk_evaluate(
+    const char *expression,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_evaluate(expression, out_result, out_error, nullptr);
+}
+
+MathSdkStatus math_sdk_evaluate_steps(
+    const char *expression,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_evaluate(expression, out_result, out_error, trace);
+    });
+}
+
+MathSdkStatus math_sdk_substitute(
+    const char *expression,
+    const char *variable,
+    const char *value,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_substitute(expression, variable, value, out_result, out_error, nullptr);
+}
+
+MathSdkStatus math_sdk_substitute_steps(
+    const char *expression,
+    const char *variable,
+    const char *value,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_substitute(expression, variable, value, out_result, out_error, trace);
+    });
+}
+
+MathSdkStatus math_sdk_evaluate_numeric(
+    const char *expression,
+    double *out_result,
+    char **out_error
+) noexcept
+{
+    if (out_result == nullptr || out_error == nullptr) {
+        return MATHSDK_STATUS_INVALID_ARGUMENT;
+    }
+
+    *out_result = 0.0;
+    *out_error = nullptr;
+
+    if (is_blank(expression)) {
+        return write_error(
+            MATHSDK_STATUS_INVALID_ARGUMENT,
+            "Expression cannot be empty",
+            out_error
+        );
+    }
+
+    SymEngine::RCP<const SymEngine::Basic> parsed;
+    try {
+        parsed = SymEngine::parse(expression);
+    } catch (SymEngine::SymEngineException &error) {
+        return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
+    } catch (const std::exception &error) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
+    } catch (...) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
+    }
+
+    if (SymEngine::eq(*parsed, *SymEngine::ComplexInf)) {
+        return write_error(MATHSDK_STATUS_DIVISION_BY_ZERO, "Division by zero", out_error);
+    }
+    if (SymEngine::eq(*parsed, *SymEngine::Nan)) {
+        return write_error(MATHSDK_STATUS_DOMAIN_ERROR, "Expression is undefined", out_error);
+    }
+
+    try {
+        *out_result = SymEngine::eval_double(*parsed);
+        return MATHSDK_STATUS_OK;
+    } catch (const std::exception &error) {
+        return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, error.what(), out_error);
+    } catch (...) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
+    }
+}
+
+MathSdkStatus math_sdk_derivative(
+    const char *expression,
+    const char *variable,
+    int order,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_derivative(expression, variable, order, out_result, out_error, nullptr);
+}
+
+MathSdkStatus math_sdk_derivative_steps(
+    const char *expression,
+    const char *variable,
+    int order,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_derivative(expression, variable, order, out_result, out_error, trace);
+    });
+}
+
+MathSdkStatus math_sdk_solve(
+    const char *equation,
+    const char *variable,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_solve(equation, variable, out_result, out_error, nullptr);
+}
+
+MathSdkStatus math_sdk_solve_steps(
+    const char *equation,
+    const char *variable,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_solve(equation, variable, out_result, out_error, trace);
+    });
+}
+
+MathSdkStatus math_sdk_solve_linear_system(
+    const char *equations,
+    const char *variables,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_solve_linear_system(equations, variables, out_result, out_error, nullptr);
+}
+
+MathSdkStatus math_sdk_solve_linear_system_steps(
+    const char *equations,
+    const char *variables,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_solve_linear_system(equations, variables, out_result, out_error, trace);
+    });
+}
+
+MathSdkStatus math_sdk_limit(
+    const char *expression,
+    const char *variable,
+    const char *target,
+    int direction,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_limit(expression, variable, target, direction, out_result, out_error, nullptr);
+}
+
+MathSdkStatus math_sdk_limit_steps(
+    const char *expression,
+    const char *variable,
+    const char *target,
+    int direction,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_limit(expression, variable, target, direction, out_result, out_error, trace);
+    });
+}
+
+MathSdkStatus math_sdk_integral(
+    const char *expression,
+    const char *variable,
+    const char *lower_bound,
+    const char *upper_bound,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_integral(expression, variable, lower_bound, upper_bound, out_result, out_error, nullptr);
+}
+
+MathSdkStatus math_sdk_integral_steps(
+    const char *expression,
+    const char *variable,
+    const char *lower_bound,
+    const char *upper_bound,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_integral(expression, variable, lower_bound, upper_bound, out_result, out_error, trace);
+    });
+}
+
+MathSdkStatus math_sdk_series(
+    const char *expression,
+    const char *variable,
+    const char *around_point,
+    int order,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_series(expression, variable, around_point, order, out_result, out_error, nullptr);
+}
+
+MathSdkStatus math_sdk_series_steps(
+    const char *expression,
+    const char *variable,
+    const char *around_point,
+    int order,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_series(expression, variable, around_point, order, out_result, out_error, trace);
+    });
+}
+
+MathSdkStatus math_sdk_matrix_op(
+    const char *operation,
+    const char *matrix_a,
+    const char *matrix_b,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_matrix_op(operation, matrix_a, matrix_b, out_result, out_error, nullptr);
+}
+
+MathSdkStatus math_sdk_matrix_op_steps(
+    const char *operation,
+    const char *matrix_a,
+    const char *matrix_b,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_matrix_op(operation, matrix_a, matrix_b, out_result, out_error, trace);
+    });
+}
+
+MathSdkStatus math_sdk_ode_solve_separable(
+    const char *f_of_x,
+    const char *g_of_y,
+    const char *x_variable,
+    const char *y_variable,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_ode_solve_separable(f_of_x, g_of_y, x_variable, y_variable, out_result, out_error, nullptr);
+}
+
+MathSdkStatus math_sdk_ode_solve_separable_steps(
+    const char *f_of_x,
+    const char *g_of_y,
+    const char *x_variable,
+    const char *y_variable,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_ode_solve_separable(f_of_x, g_of_y, x_variable, y_variable, out_result, out_error, trace);
+    });
 }
 
 void math_sdk_free_string(char *value) noexcept

@@ -35,7 +35,7 @@ opened through the platform's own dynamic-library APIs (e.g. Dart's
 | --- | --- |
 | `math_sdk_version` | Returns the SDK's version string. |
 | `math_sdk_evaluate` | Parses and canonicalizes an exact expression (arithmetic, fractions, powers, roots, constants, symbolic expressions). |
-| `math_sdk_evaluate_steps` | Same arithmetic subset as `math_sdk_evaluate`, plus a JSON reduction trace of the steps taken. |
+| `math_sdk_evaluate_steps` | `math_sdk_evaluate`, plus a JSON reduction trace of the steps taken. |
 | `math_sdk_substitute` | Substitutes a symbol with a value (numeric or symbolic), then canonicalizes. |
 | `math_sdk_evaluate_numeric` | Evaluates to a `double` (no arbitrary precision — this build has no MPFR). |
 | `math_sdk_derivative` | Derivative with respect to a symbol, any order. |
@@ -46,6 +46,7 @@ opened through the platform's own dynamic-library APIs (e.g. Dart's
 | `math_sdk_series` | Taylor/Laurent expansion of an expression around a point. |
 | `math_sdk_matrix_op` | Determinant, inverse, transpose, addition, multiplication on dense matrices. |
 | `math_sdk_ode_solve_separable` | Closed-form solution of a separable first-order ODE. |
+| `math_sdk_*_steps` | Every operation above has a step-by-step variant (`substitute`, `derivative`, `solve`, `solve_linear_system`, `limit`, `integral`, `series`, `matrix_op`, `ode_solve_separable`) that returns the same result plus a JSON array of `{before, after, rule}` steps. |
 | `math_sdk_free_string` | Releases a string returned by any of the above. |
 
 Every function's exact coverage, ceiling, and error behavior is documented as

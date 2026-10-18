@@ -114,4 +114,135 @@ void main() {
       expect(() => matrix[(row: 0, column: 1)], throwsRangeError);
     });
   });
+
+  group('step-by-step', () {
+    List<String> rules(List<MathStep> steps) => [
+      for (final step in steps) step.rule,
+    ];
+
+    test('every *Steps call returns the same result as the plain call', () {
+      expect(
+        sdk.derivativeSteps(expression: 'x^3', variable: 'x').$1,
+        sdk.derivative(expression: 'x^3', variable: 'x'),
+      );
+      expect(
+        sdk.integralSteps(expression: 'x^2', variable: 'x').$1,
+        sdk.integral(expression: 'x^2', variable: 'x'),
+      );
+      expect(
+        sdk.limitSteps(expression: 'sin(x)/x', variable: 'x', target: '0').$1,
+        sdk.limit(expression: 'sin(x)/x', variable: 'x', target: '0'),
+      );
+      expect(
+        sdk
+            .seriesSteps(expression: 'exp(x)', variable: 'x', aroundPoint: '0')
+            .$1,
+        sdk.series(expression: 'exp(x)', variable: 'x', aroundPoint: '0'),
+      );
+    });
+
+    test('derivative names the rules it applies', () {
+      final (result, steps) = sdk.derivativeWithSteps(
+        expression: '3*x^2 + sin(2*x)',
+        variable: 'x',
+      );
+      expect(result, '6*x + 2*cos(2*x)');
+      expect(
+        rules(steps),
+        containsAllInOrder([
+          'power_rule',
+          'constant_multiple',
+          'chain_rule',
+          'sum_rule',
+        ]),
+      );
+      expect(steps.last.after, result);
+    });
+
+    test('solve shows the quadratic formula and parses the roots', () {
+      final (roots, steps) = sdk.solveRootsWithSteps(
+        equation: 'x^2 - 5*x + 6 = 0',
+        variable: 'x',
+      );
+      expect(roots, ['2', '3']);
+      expect(
+        rules(steps),
+        containsAllInOrder(['discriminant', 'quadratic_formula']),
+      );
+    });
+
+    test('solve system shows Cramer rule', () {
+      final (solution, steps) = sdk.solveSystemWithSteps(
+        equations: 'x + y = 3;x - y = 1',
+        variables: 'x,y',
+      );
+      expect(solution, {'x': '2', 'y': '1'});
+      expect(rules(steps).where((rule) => rule == 'cramer_rule'), hasLength(2));
+    });
+
+    test('definite integral evaluates both bounds', () {
+      final (result, steps) = sdk.integralWithSteps(
+        expression: 'x^2',
+        variable: 'x',
+        lowerBound: '0',
+        upperBound: '1',
+      );
+      expect(result, '1/3');
+      expect(
+        rules(steps),
+        containsAllInOrder([
+          'power_rule',
+          'evaluate_upper_bound',
+          'evaluate_lower_bound',
+          'subtract_bounds',
+        ]),
+      );
+    });
+
+    test('matrix determinant expands by cofactors', () {
+      final (result, steps) = sdk.matrixOpWithSteps(
+        operation: 'determinant',
+        matrixA: '3;3;1,2,3,0,1,4,5,6,0',
+      );
+      expect(result, '1');
+      expect(rules(steps).first, 'cofactor_expansion');
+    });
+
+    test('substitute and ode traces start where the problem does', () {
+      expect(
+        sdk
+            .substituteWithSteps(expression: 'x^2', variable: 'x', value: '3')
+            .$2
+            .first
+            .rule,
+        'substitute',
+      );
+      expect(
+        sdk
+            .odeSolveSeparableWithSteps(
+              fOfX: 'x',
+              gOfY: 'y',
+              xVariable: 'x',
+              yVariable: 'y',
+            )
+            .$2
+            .first
+            .rule,
+        'separate_variables',
+      );
+    });
+
+    test('errors match the plain call', () {
+      expect(
+        () => sdk.derivativeSteps(expression: 'x', variable: '2'),
+        throwsA(
+          isA<MathSdkException>().having(
+            (e) => e.status,
+            'status',
+            MathSdkStatus.MATHSDK_STATUS_INVALID_ARGUMENT,
+          ),
+        ),
+      );
+    });
+  });
 }

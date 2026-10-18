@@ -53,7 +53,25 @@ MATHSDK_API MathSdkStatus math_sdk_evaluate(
     char **out_error
 ) MATHSDK_NOEXCEPT;
 
-
+/*
+ * Step-by-step variants.
+ *
+ * Every `math_sdk_<operation>_steps` function takes the same inputs as
+ * `math_sdk_<operation>`, writes the exact same `out_result` and returns the
+ * same status, and on success also writes `out_steps`: a JSON array of
+ * `{"rule", "before", "after"}` objects describing how the result was
+ * reached, in order. Free it with `math_sdk_free_string`.
+ *
+ * `rule` is a stable snake_case identifier such as `power_rule`,
+ * `quotient_rule`, `discriminant` or `cofactor_expansion`. `before` and
+ * `after` use MathSDK's expression syntax, extended with `lhs = rhs`,
+ * comma-separated lists, `Derivative(f, x)`, `Integral(f, x)`,
+ * `Integral(f, x, a, b)`, `Limit(f, x, a)`, `Matrix([[a, b], [c, d]])`,
+ * `det(M)`, `adj(M)`, `transpose(M)` and `EmptySet`.
+ *
+ * The trace is always non-empty. When an input falls outside the detailed
+ * rule set, the trace is a single step from the input to the result.
+ */
 MATHSDK_API MathSdkStatus math_sdk_evaluate_steps(
     const char *expression,
     char **out_result,
@@ -67,6 +85,15 @@ MATHSDK_API MathSdkStatus math_sdk_substitute(
     const char *variable,
     const char *value,
     char **out_result,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
+MATHSDK_API MathSdkStatus math_sdk_substitute_steps(
+    const char *expression,
+    const char *variable,
+    const char *value,
+    char **out_result,
+    char **out_steps,
     char **out_error
 ) MATHSDK_NOEXCEPT;
 
@@ -84,10 +111,27 @@ MATHSDK_API MathSdkStatus math_sdk_derivative(
     char **out_error
 ) MATHSDK_NOEXCEPT;
 
+MATHSDK_API MathSdkStatus math_sdk_derivative_steps(
+    const char *expression,
+    const char *variable,
+    int order,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
 MATHSDK_API MathSdkStatus math_sdk_solve(
     const char *equation,
     const char *variable,
     char **out_result,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
+MATHSDK_API MathSdkStatus math_sdk_solve_steps(
+    const char *equation,
+    const char *variable,
+    char **out_result,
+    char **out_steps,
     char **out_error
 ) MATHSDK_NOEXCEPT;
 
@@ -98,12 +142,30 @@ MATHSDK_API MathSdkStatus math_sdk_solve_linear_system(
     char **out_error
 ) MATHSDK_NOEXCEPT;
 
+MATHSDK_API MathSdkStatus math_sdk_solve_linear_system_steps(
+    const char *equations,
+    const char *variables,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
 MATHSDK_API MathSdkStatus math_sdk_limit(
     const char *expression,
     const char *variable,
     const char *target,
     int direction,
     char **out_result,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
+MATHSDK_API MathSdkStatus math_sdk_limit_steps(
+    const char *expression,
+    const char *variable,
+    const char *target,
+    int direction,
+    char **out_result,
+    char **out_steps,
     char **out_error
 ) MATHSDK_NOEXCEPT;
 
@@ -117,6 +179,16 @@ MATHSDK_API MathSdkStatus math_sdk_integral(
     char **out_error
 ) MATHSDK_NOEXCEPT;
 
+MATHSDK_API MathSdkStatus math_sdk_integral_steps(
+    const char *expression,
+    const char *variable,
+    const char *lower_bound,
+    const char *upper_bound,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
 
 MATHSDK_API MathSdkStatus math_sdk_series(
     const char *expression,
@@ -124,6 +196,16 @@ MATHSDK_API MathSdkStatus math_sdk_series(
     const char *around_point,
     int order,
     char **out_result,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
+MATHSDK_API MathSdkStatus math_sdk_series_steps(
+    const char *expression,
+    const char *variable,
+    const char *around_point,
+    int order,
+    char **out_result,
+    char **out_steps,
     char **out_error
 ) MATHSDK_NOEXCEPT;
 
@@ -136,6 +218,15 @@ MATHSDK_API MathSdkStatus math_sdk_matrix_op(
     char **out_error
 ) MATHSDK_NOEXCEPT;
 
+MATHSDK_API MathSdkStatus math_sdk_matrix_op_steps(
+    const char *operation,
+    const char *matrix_a,
+    const char *matrix_b,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
 
 MATHSDK_API MathSdkStatus math_sdk_ode_solve_separable(
     const char *f_of_x,
@@ -143,6 +234,16 @@ MATHSDK_API MathSdkStatus math_sdk_ode_solve_separable(
     const char *x_variable,
     const char *y_variable,
     char **out_result,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
+MATHSDK_API MathSdkStatus math_sdk_ode_solve_separable_steps(
+    const char *f_of_x,
+    const char *g_of_y,
+    const char *x_variable,
+    const char *y_variable,
+    char **out_result,
+    char **out_steps,
     char **out_error
 ) MATHSDK_NOEXCEPT;
 

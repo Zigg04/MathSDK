@@ -83,7 +83,12 @@ final class MathMatrix {
   String toString() => 'MathMatrix(${rowCount}x$columnCount, $_values)';
 }
 
-/// One step of the reduction [MathSdkTyped.evaluateWithSteps] reports.
+/// One step of a `*WithSteps` trace, such as [MathSdkTyped.evaluateWithSteps].
+///
+/// [before] and [after] use MathSDK's expression syntax, extended with
+/// `lhs = rhs`, comma-separated lists, `Derivative(f, x)`, `Integral(f, x)`,
+/// `Integral(f, x, a, b)`, `Limit(f, x, a)`, `Matrix([[a, b], [c, d]])`,
+/// `det(M)`, `adj(M)`, `transpose(M)` and `EmptySet`.
 final class MathStep {
   const MathStep({
     required this.before,
@@ -91,13 +96,14 @@ final class MathStep {
     required this.rule,
   });
 
-  /// The subexpression as it stood before this step.
+  /// The expression as it stood before this step.
   final String before;
 
-  /// What that subexpression became.
+  /// What that expression became.
   final String after;
 
-  /// The name of the rule applied, as MathSDK reports it (`multiply`, `add`).
+  /// The stable snake_case name of the rule applied, such as `add`,
+  /// `power_rule`, `quotient_rule`, `discriminant` or `cofactor_expansion`.
   final String rule;
 
   @override
@@ -158,25 +164,171 @@ extension MathSdkTyped on MathSdk {
   /// [MathSdk.evaluateSteps], with the trace parsed into [MathStep]s.
   (String result, List<MathStep> steps) evaluateWithSteps(String expression) {
     final (result, stepsJson) = evaluateSteps(expression);
-    final decoded = _decode(stepsJson, 'evaluateSteps');
-    if (decoded is! List) {
-      throw _parseError('evaluateSteps', 'a JSON array', stepsJson);
+    return (result, _decodeSteps(stepsJson, 'evaluateSteps'));
+  }
+
+  /// [MathSdk.substituteSteps], with the trace parsed into [MathStep]s.
+  (String result, List<MathStep> steps) substituteWithSteps({
+    required String expression,
+    required String variable,
+    required String value,
+  }) {
+    final (result, stepsJson) = substituteSteps(
+      expression: expression,
+      variable: variable,
+      value: value,
+    );
+    return (result, _decodeSteps(stepsJson, 'substituteSteps'));
+  }
+
+  /// [MathSdk.derivativeSteps], with the trace parsed into [MathStep]s.
+  (String result, List<MathStep> steps) derivativeWithSteps({
+    required String expression,
+    required String variable,
+    int order = 1,
+  }) {
+    final (result, stepsJson) = derivativeSteps(
+      expression: expression,
+      variable: variable,
+      order: order,
+    );
+    return (result, _decodeSteps(stepsJson, 'derivativeSteps'));
+  }
+
+  /// [MathSdk.solveSteps], with the roots and the trace parsed.
+  (List<String> roots, List<MathStep> steps) solveRootsWithSteps({
+    required String equation,
+    required String variable,
+  }) {
+    final (result, stepsJson) = solveSteps(
+      equation: equation,
+      variable: variable,
+    );
+    return (
+      _decodeList(result, 'solveSteps'),
+      _decodeSteps(stepsJson, 'solveSteps'),
+    );
+  }
+
+  /// [MathSdk.solveLinearSystemSteps], with the solution and the trace
+  /// parsed.
+  (Map<String, String> solution, List<MathStep> steps) solveSystemWithSteps({
+    required String equations,
+    required String variables,
+  }) {
+    final (result, stepsJson) = solveLinearSystemSteps(
+      equations: equations,
+      variables: variables,
+    );
+    final decoded = _decode(result, 'solveLinearSystemSteps');
+    if (decoded is! Map) {
+      throw _parseError('solveLinearSystemSteps', 'a JSON object', result);
     }
-    final steps = <MathStep>[];
-    for (final step in decoded) {
-      if (step is! Map) {
-        throw _parseError('evaluateSteps', 'objects in the array', stepsJson);
-      }
-      steps.add(
+    return (
+      {for (final entry in decoded.entries) '${entry.key}': '${entry.value}'},
+      _decodeSteps(stepsJson, 'solveLinearSystemSteps'),
+    );
+  }
+
+  /// [MathSdk.limitSteps], with the trace parsed into [MathStep]s.
+  (String result, List<MathStep> steps) limitWithSteps({
+    required String expression,
+    required String variable,
+    required String target,
+    int direction = 0,
+  }) {
+    final (result, stepsJson) = limitSteps(
+      expression: expression,
+      variable: variable,
+      target: target,
+      direction: direction,
+    );
+    return (result, _decodeSteps(stepsJson, 'limitSteps'));
+  }
+
+  /// [MathSdk.integralSteps], with the trace parsed into [MathStep]s.
+  (String result, List<MathStep> steps) integralWithSteps({
+    required String expression,
+    required String variable,
+    String? lowerBound,
+    String? upperBound,
+  }) {
+    final (result, stepsJson) = integralSteps(
+      expression: expression,
+      variable: variable,
+      lowerBound: lowerBound,
+      upperBound: upperBound,
+    );
+    return (result, _decodeSteps(stepsJson, 'integralSteps'));
+  }
+
+  /// [MathSdk.seriesSteps], with the trace parsed into [MathStep]s.
+  (String result, List<MathStep> steps) seriesWithSteps({
+    required String expression,
+    required String variable,
+    required String aroundPoint,
+    int order = 4,
+  }) {
+    final (result, stepsJson) = seriesSteps(
+      expression: expression,
+      variable: variable,
+      aroundPoint: aroundPoint,
+      order: order,
+    );
+    return (result, _decodeSteps(stepsJson, 'seriesSteps'));
+  }
+
+  /// [MathSdk.matrixOpSteps], with the trace parsed into [MathStep]s.
+  ///
+  /// The result stays raw: `determinant` returns a scalar, the other
+  /// operations a matrix that [MathMatrix.parse] reads.
+  (String result, List<MathStep> steps) matrixOpWithSteps({
+    required String operation,
+    required String matrixA,
+    String? matrixB,
+  }) {
+    final (result, stepsJson) = matrixOpSteps(
+      operation: operation,
+      matrixA: matrixA,
+      matrixB: matrixB,
+    );
+    return (result, _decodeSteps(stepsJson, 'matrixOpSteps'));
+  }
+
+  /// [MathSdk.odeSolveSeparableSteps], with the trace parsed into
+  /// [MathStep]s.
+  (String result, List<MathStep> steps) odeSolveSeparableWithSteps({
+    required String fOfX,
+    required String gOfY,
+    required String xVariable,
+    required String yVariable,
+  }) {
+    final (result, stepsJson) = odeSolveSeparableSteps(
+      fOfX: fOfX,
+      gOfY: gOfY,
+      xVariable: xVariable,
+      yVariable: yVariable,
+    );
+    return (result, _decodeSteps(stepsJson, 'odeSolveSeparableSteps'));
+  }
+}
+
+List<MathStep> _decodeSteps(String stepsJson, String call) {
+  final decoded = _decode(stepsJson, call);
+  if (decoded is! List) {
+    throw _parseError(call, 'a JSON array', stepsJson);
+  }
+  return [
+    for (final step in decoded)
+      if (step is Map)
         MathStep(
           before: '${step['before']}',
           after: '${step['after']}',
           rule: '${step['rule']}',
-        ),
-      );
-    }
-    return (result, steps);
-  }
+        )
+      else
+        throw _parseError(call, 'objects in the array', stepsJson),
+  ];
 }
 
 Object? _decode(String raw, String call) {

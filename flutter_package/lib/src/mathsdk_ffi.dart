@@ -85,8 +85,8 @@ final class MathSdk {
     );
   }
 
-  /// Same arithmetic subset as [evaluate], plus a JSON reduction trace of
-  /// the steps taken to reach the result.
+  /// [evaluate], plus a JSON reduction trace of the steps taken to reach the
+  /// result.
   (String result, String stepsJson) evaluateSteps(String expression) {
     final nativeExpression = expression.toNativeChar();
     final resultOut = calloc<Pointer<Char>>();
@@ -449,6 +449,209 @@ final class MathSdk {
       calloc.free(nativeX);
       calloc.free(nativeY);
       calloc.free(resultOut);
+      calloc.free(errorOut);
+    }
+  }
+
+  /// [substitute], plus a JSON trace of the steps taken.
+  ///
+  /// Every `*Steps` method returns exactly what its plain counterpart
+  /// returns, alongside a JSON array of `{before, after, rule}` steps. See
+  /// [MathSdkTyped] for variants that parse the trace into [MathStep]s.
+  (String result, String stepsJson) substituteSteps({
+    required String expression,
+    required String variable,
+    required String value,
+  }) => _withSteps(
+    [expression, variable, value],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_substitute_steps(
+          args[0],
+          args[1],
+          args[2],
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
+  );
+
+  /// [derivative], plus a JSON trace of the differentiation rules applied.
+  (String result, String stepsJson) derivativeSteps({
+    required String expression,
+    required String variable,
+    int order = 1,
+  }) => _withSteps(
+    [expression, variable],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_derivative_steps(
+          args[0],
+          args[1],
+          order,
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
+  );
+
+  /// [solve], plus a JSON trace of how the roots were found.
+  (String result, String stepsJson) solveSteps({
+    required String equation,
+    required String variable,
+  }) => _withSteps(
+    [equation, variable],
+    (args, resultOut, stepsOut, errorOut) => _bindings.math_sdk_solve_steps(
+      args[0],
+      args[1],
+      resultOut,
+      stepsOut,
+      errorOut,
+    ),
+  );
+
+  /// [solveLinearSystem], plus a JSON trace of Cramer's rule.
+  (String result, String stepsJson) solveLinearSystemSteps({
+    required String equations,
+    required String variables,
+  }) => _withSteps(
+    [equations, variables],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_solve_linear_system_steps(
+          args[0],
+          args[1],
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
+  );
+
+  /// [limit], plus a JSON trace of how the limit was evaluated.
+  (String result, String stepsJson) limitSteps({
+    required String expression,
+    required String variable,
+    required String target,
+    int direction = 0,
+  }) => _withSteps(
+    [expression, variable, target],
+    (args, resultOut, stepsOut, errorOut) => _bindings.math_sdk_limit_steps(
+      args[0],
+      args[1],
+      args[2],
+      direction,
+      resultOut,
+      stepsOut,
+      errorOut,
+    ),
+  );
+
+  /// [integral], plus a JSON trace of the integration rules applied.
+  (String result, String stepsJson) integralSteps({
+    required String expression,
+    required String variable,
+    String? lowerBound,
+    String? upperBound,
+  }) => _withSteps(
+    [expression, variable, lowerBound, upperBound],
+    (args, resultOut, stepsOut, errorOut) => _bindings.math_sdk_integral_steps(
+      args[0],
+      args[1],
+      args[2],
+      args[3],
+      resultOut,
+      stepsOut,
+      errorOut,
+    ),
+  );
+
+  /// [series], plus a JSON trace of the Taylor terms.
+  (String result, String stepsJson) seriesSteps({
+    required String expression,
+    required String variable,
+    required String aroundPoint,
+    int order = 4,
+  }) => _withSteps(
+    [expression, variable, aroundPoint],
+    (args, resultOut, stepsOut, errorOut) => _bindings.math_sdk_series_steps(
+      args[0],
+      args[1],
+      args[2],
+      order,
+      resultOut,
+      stepsOut,
+      errorOut,
+    ),
+  );
+
+  /// [matrixOp], plus a JSON trace of the operation.
+  (String result, String stepsJson) matrixOpSteps({
+    required String operation,
+    required String matrixA,
+    String? matrixB,
+  }) => _withSteps(
+    [operation, matrixA, matrixB],
+    (args, resultOut, stepsOut, errorOut) => _bindings.math_sdk_matrix_op_steps(
+      args[0],
+      args[1],
+      args[2],
+      resultOut,
+      stepsOut,
+      errorOut,
+    ),
+  );
+
+  /// [odeSolveSeparable], plus a JSON trace of the separation and both
+  /// integrations.
+  (String result, String stepsJson) odeSolveSeparableSteps({
+    required String fOfX,
+    required String gOfY,
+    required String xVariable,
+    required String yVariable,
+  }) => _withSteps(
+    [fOfX, gOfY, xVariable, yVariable],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_ode_solve_separable_steps(
+          args[0],
+          args[1],
+          args[2],
+          args[3],
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
+  );
+
+  (String result, String stepsJson) _withSteps(
+    List<String?> arguments,
+    MathSdkStatus Function(
+      List<Pointer<Char>> args,
+      Pointer<Pointer<Char>> resultOut,
+      Pointer<Pointer<Char>> stepsOut,
+      Pointer<Pointer<Char>> errorOut,
+    )
+    call,
+  ) {
+    final nativeArgs = <Pointer<Char>>[
+      for (final argument in arguments) argument?.toNativeChar() ?? nullptr,
+    ];
+    final resultOut = calloc<Pointer<Char>>();
+    final stepsOut = calloc<Pointer<Char>>();
+    final errorOut = calloc<Pointer<Char>>();
+
+    try {
+      final status = call(nativeArgs, resultOut, stepsOut, errorOut);
+      _throwIfError(status, errorOut);
+      return (
+        resultOut.value.readDartString(),
+        stepsOut.value.readDartString(),
+      );
+    } finally {
+      _bindings.math_sdk_free_string(resultOut.value);
+      _bindings.math_sdk_free_string(stepsOut.value);
+      _bindings.math_sdk_free_string(errorOut.value);
+      for (final nativeArg in nativeArgs) {
+        if (nativeArg != nullptr) calloc.free(nativeArg);
+      }
+      calloc.free(resultOut);
+      calloc.free(stepsOut);
       calloc.free(errorOut);
     }
   }

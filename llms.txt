@@ -18,7 +18,7 @@ case — it states the function's exact coverage and ceiling.
 `_DOMAIN_ERROR`, `_NOT_IMPLEMENTED`, `_INTERNAL_ERROR`. Never repurposed across
 releases — see CHANGELOG.md.
 
-## API surface (14 functions)
+## API surface (23 functions)
 
 - `math_sdk_version` — SDK version string.
 - `math_sdk_evaluate` — parse + canonicalize an exact expression (arithmetic, fractions, powers, roots, constants, symbolic expressions).
@@ -33,6 +33,7 @@ releases — see CHANGELOG.md.
 - `math_sdk_series` — Taylor/Laurent expansion around a point.
 - `math_sdk_matrix_op` — determinant, inverse, transpose, addition, multiplication on dense matrices.
 - `math_sdk_ode_solve_separable` — closed-form solution of a separable first-order ODE.
+- `math_sdk_*_steps` — step-by-step variant of every operation above (`substitute`, `derivative`, `solve`, `solve_linear_system`, `limit`, `integral`, `series`, `matrix_op`, `ode_solve_separable`): same result and status, plus a JSON array of `{before, after, rule}` steps in `out_steps`.
 - `math_sdk_free_string` — releases any string this API returned.
 
 ## Language bindings

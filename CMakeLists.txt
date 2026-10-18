@@ -77,7 +77,10 @@ endif()
 
 target_sources(mathsdk PRIVATE
   native/src/math_sdk.cpp
-  native/src/arithmetic_steps.cpp
+  native/src/step_trace.cpp
+  native/src/expression_steps.cpp
+  native/src/calculus_steps.cpp
+  native/src/algebra_steps.cpp
   native/src/symbolic_integral.cpp
 )
 target_compile_features(mathsdk PRIVATE cxx_std_17)
@@ -124,5 +127,8 @@ if(MATHSDK_BUILD_TESTS)
   add_executable(mathsdk_test native/tests/math_sdk_test.cpp)
   target_compile_features(mathsdk_test PRIVATE cxx_std_17)
   target_link_libraries(mathsdk_test PRIVATE mathsdk)
+  target_compile_definitions(mathsdk_test PRIVATE
+    MATHSDK_EXPECTED_VERSION="${MATHSDK_VERSION}"
+  )
   add_test(NAME mathsdk_test COMMAND mathsdk_test)
 endif()

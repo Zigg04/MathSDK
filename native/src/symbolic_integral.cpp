@@ -24,9 +24,24 @@ bool depends_on(const RCP<const Basic> &expr, const RCP<const Symbol> &x)
     return SymEngine::has_symbol(*expr, *x);
 }
 
+RCP<const Basic> noted(
+    StepTrace *trace,
+    const char *rule,
+    const RCP<const Basic> &expr,
+    const RCP<const Symbol> &x,
+    const RCP<const Basic> &result
+)
+{
+    if (trace != nullptr && !result.is_null()) {
+        trace->add(rule, integral_str(expr, x), str(result), true);
+    }
+    return result;
+}
+
 RCP<const Basic> integrate(
     const RCP<const Basic> &expr,
-    const RCP<const Symbol> &x
+    const RCP<const Symbol> &x,
+    StepTrace *trace
 );
 
 RCP<const Basic> power_rule(const RCP<const Basic> &base, const RCP<const Basic> &exponent)
@@ -69,24 +84,31 @@ RCP<const Basic> linear_substitution(
 
 RCP<const Basic> integrate_one_arg_function(
     const RCP<const Basic> &expr,
-    const RCP<const Symbol> &x
+    const RCP<const Symbol> &x,
+    StepTrace *trace
 )
 {
+    RCP<const Basic> arg;
+    RCP<const Basic> table;
     if (SymEngine::is_a<SymEngine::Sin>(*expr)) {
-        const auto arg = SymEngine::down_cast<const SymEngine::Sin &>(*expr).get_arg();
-        return linear_substitution(arg, x, SymEngine::neg(SymEngine::cos(arg)));
+        arg = SymEngine::down_cast<const SymEngine::Sin &>(*expr).get_arg();
+        table = SymEngine::neg(SymEngine::cos(arg));
+    } else if (SymEngine::is_a<SymEngine::Cos>(*expr)) {
+        arg = SymEngine::down_cast<const SymEngine::Cos &>(*expr).get_arg();
+        table = SymEngine::sin(arg);
+    } else {
+        return SymEngine::RCP<const Basic>();
     }
-    if (SymEngine::is_a<SymEngine::Cos>(*expr)) {
-        const auto arg = SymEngine::down_cast<const SymEngine::Cos &>(*expr).get_arg();
-        return linear_substitution(arg, x, SymEngine::sin(arg));
-    }
-    return SymEngine::RCP<const Basic>();
+    const auto rule = SymEngine::eq(*arg, *x) ? "trig_rule" : "linear_substitution";
+    return noted(trace, rule, expr, x, linear_substitution(arg, x, table));
 }
 
 RCP<const Basic> integrate_pow(
+    const RCP<const Basic> &expr,
     const RCP<const Basic> &base,
     const RCP<const Basic> &exponent,
-    const RCP<const Symbol> &x
+    const RCP<const Symbol> &x,
+    StepTrace *trace
 )
 {
     if (!depends_on(base, x) && depends_on(exponent, x)) {
@@ -95,24 +117,37 @@ RCP<const Basic> integrate_pow(
             return SymEngine::RCP<const Basic>();
         }
         const auto original = SymEngine::pow(base, exponent);
+        const auto rule = SymEngine::eq(*exponent, *x) ? "exponential_rule" : "linear_substitution";
         if (SymEngine::eq(*base, *SymEngine::E)) {
-            return SymEngine::mul(inverse_slope, original);
+            return noted(trace, rule, expr, x, SymEngine::mul(inverse_slope, original));
         }
-        return SymEngine::mul(inverse_slope, SymEngine::div(original, SymEngine::log(base)));
+        return noted(
+            trace,
+            rule,
+            expr,
+            x,
+            SymEngine::mul(inverse_slope, SymEngine::div(original, SymEngine::log(base)))
+        );
     }
 
     if (depends_on(base, x) && !depends_on(exponent, x)) {
         if (SymEngine::eq(*base, *x)) {
             if (SymEngine::eq(*exponent, *SymEngine::minus_one)) {
-                return SymEngine::log(x);
+                return noted(trace, "log_rule", expr, x, SymEngine::log(x));
             }
-            return power_rule(base, exponent);
+            return noted(trace, "power_rule", expr, x, power_rule(base, exponent));
         }
         const auto inverse_slope = linear_coefficient_inverse(base, x);
         if (inverse_slope.is_null() || SymEngine::eq(*exponent, *SymEngine::minus_one)) {
             return SymEngine::RCP<const Basic>();
         }
-        return SymEngine::mul(inverse_slope, power_rule(base, exponent));
+        return noted(
+            trace,
+            "linear_substitution",
+            expr,
+            x,
+            SymEngine::mul(inverse_slope, power_rule(base, exponent))
+        );
     }
 
     return SymEngine::RCP<const Basic>();
@@ -120,26 +155,33 @@ RCP<const Basic> integrate_pow(
 
 RCP<const Basic> integrate(
     const RCP<const Basic> &expr,
-    const RCP<const Symbol> &x
+    const RCP<const Symbol> &x,
+    StepTrace *trace
 )
 {
     if (!depends_on(expr, x)) {
-        return SymEngine::mul(expr, x);
+        return noted(trace, "constant_rule", expr, x, SymEngine::mul(expr, x));
     }
     if (SymEngine::eq(*expr, *x)) {
-        return SymEngine::div(SymEngine::pow(x, SymEngine::integer(2)), SymEngine::integer(2));
+        return noted(
+            trace,
+            "power_rule",
+            expr,
+            x,
+            SymEngine::div(SymEngine::pow(x, SymEngine::integer(2)), SymEngine::integer(2))
+        );
     }
 
     if (SymEngine::is_a<SymEngine::Add>(*expr)) {
         RCP<const Basic> sum = SymEngine::zero;
         for (const auto &term : expr->get_args()) {
-            const auto term_integral = integrate(term, x);
+            const auto term_integral = integrate(term, x, trace);
             if (term_integral.is_null()) {
                 return SymEngine::RCP<const Basic>();
             }
             sum = SymEngine::add(sum, term_integral);
         }
-        return sum;
+        return noted(trace, "sum_rule", expr, x, sum);
     }
 
     if (SymEngine::is_a<SymEngine::Mul>(*expr)) {
@@ -153,34 +195,41 @@ RCP<const Basic> integrate(
             }
         }
         if (SymEngine::eq(*variable_part, *SymEngine::one)) {
-            return SymEngine::mul(expr, x);
+            return noted(trace, "constant_rule", expr, x, SymEngine::mul(expr, x));
         }
         if (SymEngine::eq(*constant_part, *SymEngine::one)) {
             return SymEngine::RCP<const Basic>();
         }
-        const auto variable_integral = integrate(variable_part, x);
+        const auto variable_integral = integrate(variable_part, x, trace);
         if (variable_integral.is_null()) {
             return SymEngine::RCP<const Basic>();
         }
-        return SymEngine::mul(constant_part, variable_integral);
+        return noted(
+            trace,
+            "constant_multiple",
+            expr,
+            x,
+            SymEngine::mul(constant_part, variable_integral)
+        );
     }
 
     if (SymEngine::is_a<SymEngine::Pow>(*expr)) {
         const auto &pow_expr = SymEngine::down_cast<const SymEngine::Pow &>(*expr);
-        return integrate_pow(pow_expr.get_base(), pow_expr.get_exp(), x);
+        return integrate_pow(expr, pow_expr.get_base(), pow_expr.get_exp(), x, trace);
     }
 
-    return integrate_one_arg_function(expr, x);
+    return integrate_one_arg_function(expr, x, trace);
 }
 
 } // namespace
 
 SymEngine::RCP<const SymEngine::Basic> try_integrate(
     const SymEngine::RCP<const SymEngine::Basic> &expr,
-    const SymEngine::RCP<const SymEngine::Symbol> &variable
+    const SymEngine::RCP<const SymEngine::Symbol> &variable,
+    StepTrace *trace
 )
 {
-    const auto candidate = integrate(expr, variable);
+    const auto candidate = integrate(expr, variable, trace);
     if (candidate.is_null()) {
         return candidate;
     }

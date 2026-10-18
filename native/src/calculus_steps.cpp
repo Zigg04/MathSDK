@@ -1,0 +1,342 @@
+#include "steps.h"
+
+#include <stdexcept>
+
+#include <symengine/add.h>
+#include <symengine/constants.h>
+#include <symengine/derivative.h>
+#include <symengine/functions.h>
+#include <symengine/infinity.h>
+#include <symengine/mul.h>
+#include <symengine/pow.h>
+#include <symengine/series_generic.h>
+#include <symengine/subs.h>
+#include <symengine/visitor.h>
+
+namespace mathsdk
+{
+
+namespace
+{
+
+using SymEngine::down_cast;
+using SymEngine::eq;
+using SymEngine::is_a;
+
+bool depends(const Expr &f, const Var &x)
+{
+    return SymEngine::has_symbol(*f, *x);
+}
+
+bool is_finite_value(const Expr &value)
+{
+    return SymEngine::free_symbols(*value).empty()
+        && !eq(*value, *SymEngine::ComplexInf)
+        && !eq(*value, *SymEngine::Nan)
+        && !SymEngine::is_a_sub<SymEngine::Infty>(*value);
+}
+
+Expr substitute(const Expr &f, const Var &x, const Expr &value)
+{
+    const SymEngine::map_basic_basic replacement{{x, value}};
+    return SymEngine::subs(f, replacement);
+}
+
+// d/du of a one-argument function at `u`, with the rule family it belongs
+// to; null for functions without a table entry.
+Expr outer_derivative(const Expr &f, const Expr &u, const char *&rule)
+{
+    const auto square = SymEngine::pow(u, SymEngine::integer(2));
+    if (is_a<SymEngine::Sin>(*f)) {
+        rule = "trig_rule";
+        return SymEngine::cos(u);
+    }
+    if (is_a<SymEngine::Cos>(*f)) {
+        rule = "trig_rule";
+        return SymEngine::neg(SymEngine::sin(u));
+    }
+    if (is_a<SymEngine::Tan>(*f)) {
+        rule = "trig_rule";
+        return SymEngine::add(SymEngine::one, SymEngine::pow(SymEngine::tan(u), SymEngine::integer(2)));
+    }
+    if (is_a<SymEngine::Log>(*f)) {
+        rule = "log_rule";
+        return SymEngine::div(SymEngine::one, u);
+    }
+    if (is_a<SymEngine::ASin>(*f)) {
+        rule = "inverse_trig_rule";
+        return SymEngine::div(SymEngine::one, SymEngine::sqrt(SymEngine::sub(SymEngine::one, square)));
+    }
+    if (is_a<SymEngine::ACos>(*f)) {
+        rule = "inverse_trig_rule";
+        return SymEngine::neg(
+            SymEngine::div(SymEngine::one, SymEngine::sqrt(SymEngine::sub(SymEngine::one, square)))
+        );
+    }
+    if (is_a<SymEngine::ATan>(*f)) {
+        rule = "inverse_trig_rule";
+        return SymEngine::div(SymEngine::one, SymEngine::add(SymEngine::one, square));
+    }
+    if (is_a<SymEngine::Sinh>(*f)) {
+        rule = "hyperbolic_rule";
+        return SymEngine::cosh(u);
+    }
+    if (is_a<SymEngine::Cosh>(*f)) {
+        rule = "hyperbolic_rule";
+        return SymEngine::sinh(u);
+    }
+    if (is_a<SymEngine::Tanh>(*f)) {
+        rule = "hyperbolic_rule";
+        return SymEngine::sub(SymEngine::one, SymEngine::pow(SymEngine::tanh(u), SymEngine::integer(2)));
+    }
+    return Expr();
+}
+
+Expr differentiate(const Expr &f, const Var &x, StepTrace &trace)
+{
+    if (!depends(f, x)) {
+        return SymEngine::zero;
+    }
+    if (eq(*f, *x)) {
+        return SymEngine::one;
+    }
+
+    Expr result;
+    const char *rule = "differentiate";
+    if (is_a<SymEngine::Add>(*f)) {
+        result = SymEngine::zero;
+        for (const auto &term : f->get_args()) {
+            result = SymEngine::add(result, differentiate(term, x, trace));
+        }
+        rule = "sum_rule";
+    } else if (is_a<SymEngine::Mul>(*f)) {
+        Expr constant = SymEngine::one;
+        Expr variable = SymEngine::one;
+        for (const auto &factor : f->get_args()) {
+            if (depends(factor, x)) {
+                variable = SymEngine::mul(variable, factor);
+            } else {
+                constant = SymEngine::mul(constant, factor);
+            }
+        }
+        Expr numerator;
+        Expr denominator;
+        SymEngine::as_numer_denom(f, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+        if (!eq(*constant, *SymEngine::one)) {
+            result = SymEngine::mul(constant, differentiate(variable, x, trace));
+            rule = "constant_multiple";
+        } else if (depends(denominator, x)) {
+            const auto du = differentiate(numerator, x, trace);
+            const auto dv = differentiate(denominator, x, trace);
+            result = SymEngine::div(
+                SymEngine::sub(SymEngine::mul(du, denominator), SymEngine::mul(numerator, dv)),
+                SymEngine::pow(denominator, SymEngine::integer(2))
+            );
+            rule = "quotient_rule";
+        } else {
+            const auto factors = f->get_args();
+            result = SymEngine::zero;
+            for (std::size_t i = 0; i < factors.size(); ++i) {
+                auto term = differentiate(factors[i], x, trace);
+                for (std::size_t j = 0; j < factors.size(); ++j) {
+                    if (j != i) {
+                        term = SymEngine::mul(term, factors[j]);
+                    }
+                }
+                result = SymEngine::add(result, term);
+            }
+            rule = "product_rule";
+        }
+    } else if (is_a<SymEngine::Pow>(*f)) {
+        const auto &power = down_cast<const SymEngine::Pow &>(*f);
+        const auto base = power.get_base();
+        const auto exponent = power.get_exp();
+        if (depends(base, x) && !depends(exponent, x)) {
+            const auto outer = SymEngine::mul(
+                exponent,
+                SymEngine::pow(base, SymEngine::sub(exponent, SymEngine::one))
+            );
+            if (eq(*base, *x)) {
+                result = outer;
+                rule = "power_rule";
+            } else {
+                result = SymEngine::mul(outer, differentiate(base, x, trace));
+                rule = "chain_rule";
+            }
+        } else if (!depends(base, x)) {
+            const auto outer = eq(*base, *SymEngine::E)
+                ? f
+                : SymEngine::mul(f, SymEngine::log(base));
+            if (eq(*exponent, *x)) {
+                result = outer;
+                rule = "exponential_rule";
+            } else {
+                result = SymEngine::mul(outer, differentiate(exponent, x, trace));
+                rule = "chain_rule";
+            }
+        } else {
+            result = SymEngine::diff(f, x);
+        }
+    } else if (SymEngine::is_a_sub<SymEngine::OneArgFunction>(*f)) {
+        const auto u = down_cast<const SymEngine::OneArgFunction &>(*f).get_arg();
+        const auto outer = outer_derivative(f, u, rule);
+        if (outer.is_null()) {
+            result = SymEngine::diff(f, x);
+            rule = "differentiate";
+        } else if (eq(*u, *x)) {
+            result = outer;
+        } else {
+            result = SymEngine::mul(outer, differentiate(u, x, trace));
+            rule = "chain_rule";
+        }
+    } else {
+        result = SymEngine::diff(f, x);
+    }
+
+    trace.add(rule, derivative_str(f, x), str(result), true);
+    return result;
+}
+
+template <class Series>
+std::string series_text(const Series &series, const Var &h, unsigned precision)
+{
+    std::string text;
+    int shown = 0;
+    int last = 0;
+    for (int order = -6; order < static_cast<int>(precision) && shown < 3; ++order) {
+        const auto coefficient = series->get_coeff(order);
+        if (eq(*coefficient, *SymEngine::zero)) {
+            continue;
+        }
+        const auto term = SymEngine::mul(coefficient, SymEngine::pow(h, SymEngine::integer(order)));
+        text += (text.empty() ? "" : " + ") + str(term);
+        ++shown;
+        last = order;
+    }
+    return text + " + O(" + h->get_name() + "**" + std::to_string(last + 1) + ")";
+}
+
+} // namespace
+
+void trace_derivative(const Expr &f, const Var &x, int order, StepTrace &trace)
+{
+    auto current = f;
+    for (int i = 0; i < order; ++i) {
+        if (!depends(current, x)) {
+            trace.add("constant_rule", derivative_str(current, x), "0", true);
+            return;
+        }
+        const auto ours = differentiate(current, x, trace);
+        const auto official = SymEngine::diff(current, x);
+        if (!equivalent(ours, official)) {
+            throw std::runtime_error("derivative trace disagrees with SymEngine");
+        }
+        trace.add("rewrite", str(ours), str(official));
+        current = official;
+    }
+}
+
+void trace_limit(
+    const Expr &f,
+    const Var &x,
+    const Expr &target,
+    const std::string &result,
+    StepTrace &trace
+)
+{
+    const auto limit = "Limit(" + str(f) + ", " + x->get_name() + ", " + str(target) + ")";
+    if (!is_finite_value(target)) {
+        throw std::runtime_error("no detailed trace at infinity");
+    }
+
+    const auto direct = substitute(f, x, target);
+    if (is_finite_value(direct)) {
+        trace.add("direct_substitution", limit, str(direct), true);
+        return;
+    }
+
+    Expr numerator;
+    Expr denominator;
+    SymEngine::as_numer_denom(f, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+    trace.add(
+        "indeterminate_form",
+        limit,
+        wrap(str(substitute(numerator, x, target))) + "/"
+            + wrap(str(substitute(denominator, x, target))),
+        true
+    );
+
+    const auto h = SymEngine::symbol(SymEngine::has_symbol(*f, *SymEngine::symbol("h")) ? "u" : "h");
+    const auto shifted = substitute(f, x, SymEngine::add(target, h));
+    trace.add(
+        "shift_variable",
+        x->get_name() + " = " + str(SymEngine::add(target, h)),
+        str(shifted),
+        true
+    );
+
+    constexpr unsigned precision = 12;
+    const auto series = SymEngine::UnivariateSeries::series(shifted, h->get_name(), precision);
+    const auto expansion = series_text(series, h, precision);
+    trace.add("series_expansion", str(shifted), expansion, true);
+    trace.add("leading_term", expansion, result, true);
+}
+
+void trace_series(
+    const Expr &f,
+    const Var &x,
+    const Expr &point,
+    int order,
+    const Expr &expansion,
+    const std::string &result,
+    StepTrace &trace
+)
+{
+    const Expr offset = eq(*point, *SymEngine::zero) ? Expr(x) : SymEngine::sub(x, point);
+    Expr derivative = f;
+    Expr factorial = SymEngine::one;
+    Expr sum = SymEngine::zero;
+    std::string terms;
+    for (int k = 0; k < order; ++k) {
+        if (k > 0) {
+            const auto next = SymEngine::diff(derivative, x);
+            trace.add("derivative", derivative_str(derivative, x), str(next), true);
+            derivative = next;
+            factorial = SymEngine::mul(factorial, SymEngine::integer(k));
+        }
+        const auto value = substitute(derivative, x, point);
+        if (!is_finite_value(value)) {
+            throw std::runtime_error("not analytic at the expansion point");
+        }
+        trace.add(
+            "evaluate_at_point",
+            replace_symbol(str(derivative), x->get_name(), str(point)),
+            str(value)
+        );
+        if (eq(*value, *SymEngine::zero)) {
+            continue;
+        }
+        const auto term = SymEngine::mul(
+            SymEngine::div(value, factorial),
+            SymEngine::pow(offset, SymEngine::integer(k))
+        );
+        if (k == 1) {
+            trace.add("taylor_term", wrap(str(value)) + "*" + wrap(str(offset)), str(term));
+        } else if (k > 1) {
+            trace.add(
+                "taylor_term",
+                wrap(str(value)) + "/" + str(factorial) + "*" + wrap(str(offset))
+                    + "**" + std::to_string(k),
+                str(term)
+            );
+        }
+        sum = SymEngine::add(sum, term);
+        terms += (terms.empty() ? "" : " + ") + str(term);
+    }
+    if (!equivalent(sum, expansion)) {
+        throw std::runtime_error("series trace disagrees with SymEngine");
+    }
+    trace.add("assemble_series", terms.empty() ? "0" : terms, result, true);
+}
+
+} // namespace mathsdk

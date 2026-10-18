@@ -1,0 +1,130 @@
+#ifndef MATHSDK_STEPS_H
+#define MATHSDK_STEPS_H
+
+#include <string>
+#include <vector>
+
+#include <symengine/basic.h>
+#include <symengine/matrix.h>
+#include <symengine/sets.h>
+#include <symengine/symbol.h>
+
+namespace mathsdk
+{
+
+using Expr = SymEngine::RCP<const SymEngine::Basic>;
+using Var = SymEngine::RCP<const SymEngine::Symbol>;
+
+// Ordered `{rule, before, after}` record of how a result was reached.
+// `before` and `after` use MathSDK's expression syntax, extended with
+// `lhs = rhs`, comma-separated lists, `Derivative(f, x)`,
+// `Integral(f, x)`, `Limit(f, x, a)`, `Matrix([[...]])`, `det(M)` and
+// `EmptySet`, so a client can typeset every step.
+class StepTrace
+{
+public:
+    // Steps whose sides only differ in whitespace are dropped unless forced.
+    void add(
+        const std::string &rule,
+        const std::string &before,
+        const std::string &after,
+        bool force = false
+    );
+    void append(const StepTrace &other);
+    void clear();
+    bool empty() const;
+    std::string to_json() const;
+
+private:
+    struct Step {
+        std::string rule;
+        std::string before;
+        std::string after;
+    };
+    std::vector<Step> steps_;
+};
+
+std::string str(const Expr &expr);
+std::string canonical(const std::string &expression);
+bool same_text(const std::string &a, const std::string &b);
+bool equivalent(const Expr &a, const Expr &b);
+bool is_atom(const std::string &text);
+std::string wrap(const std::string &text);
+std::string replace_symbol(
+    const std::string &text,
+    const std::string &name,
+    const std::string &value
+);
+std::string matrix_str(const SymEngine::DenseMatrix &matrix);
+std::string derivative_str(const Expr &f, const Var &x);
+std::string integral_str(const Expr &f, const Var &x);
+std::string roots_str(const Var &x, const std::vector<Expr> &roots);
+
+void trace_evaluation(
+    const std::string &expression,
+    const std::string &result,
+    StepTrace &trace
+);
+
+void trace_derivative(const Expr &f, const Var &x, int order, StepTrace &trace);
+
+void trace_limit(
+    const Expr &f,
+    const Var &x,
+    const Expr &target,
+    const std::string &result,
+    StepTrace &trace
+);
+
+void trace_series(
+    const Expr &f,
+    const Var &x,
+    const Expr &point,
+    int order,
+    const Expr &expansion,
+    const std::string &result,
+    StepTrace &trace
+);
+
+int polynomial_degree(const Expr &poly, const Var &x);
+std::vector<Expr> distinct_roots(const std::vector<Expr> &roots);
+
+// Finds every root of a polynomial with rational coefficients by testing
+// rational candidates and dividing them out down to a quadratic. False when
+// a factor has no rational root.
+bool factor_polynomial_roots(
+    const Expr &poly,
+    const Var &x,
+    std::vector<Expr> &roots,
+    StepTrace *trace
+);
+
+void trace_solve(
+    const std::string &equation,
+    const Var &x,
+    const Expr &zero_form,
+    const std::vector<Expr> &roots,
+    StepTrace &trace
+);
+
+void trace_linear_system(
+    const std::vector<std::string> &equations,
+    const SymEngine::vec_basic &system,
+    const SymEngine::vec_sym &symbols,
+    const SymEngine::vec_basic &solution,
+    StepTrace &trace
+);
+
+Expr trace_determinant(const SymEngine::DenseMatrix &matrix, StepTrace &trace);
+
+void trace_matrix_op(
+    const std::string &operation,
+    const SymEngine::DenseMatrix &a,
+    const SymEngine::DenseMatrix *b,
+    const std::string &result,
+    StepTrace &trace
+);
+
+} // namespace mathsdk
+
+#endif
