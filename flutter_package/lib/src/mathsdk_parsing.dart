@@ -94,6 +94,7 @@ final class MathStep {
     required this.before,
     required this.after,
     required this.rule,
+    this.operand,
   });
 
   /// The expression as it stood before this step.
@@ -105,6 +106,10 @@ final class MathStep {
   /// The stable snake_case name of the rule applied, such as `add`,
   /// `power_rule`, `quotient_rule`, `discriminant` or `cofactor_expansion`.
   final String rule;
+
+  /// What a both-sides operation applied, such as `9` for
+  /// `divide_both_sides`; `null` for every other step.
+  final String? operand;
 
   @override
   String toString() => 'MathStep($before -> $after, $rule)';
@@ -325,6 +330,10 @@ List<MathStep> _decodeSteps(String stepsJson, String call) {
           before: '${step['before']}',
           after: '${step['after']}',
           rule: '${step['rule']}',
+          operand: switch (step['operand']) {
+            final Object operand => '$operand',
+            null => null,
+          },
         )
       else
         throw _parseError(call, 'objects in the array', stepsJson),

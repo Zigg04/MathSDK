@@ -845,7 +845,35 @@ int main()
     }, "0", {"constant_rule"});
     expect_trace("solve linear", [](char **r, char **s, char **e) {
         return math_sdk_solve_steps("4*x = 5", "x", r, s, e);
-    }, "[\"5/4\"]", {"move_terms", "isolate_variable"});
+    }, "[\"5/4\"]", {"divide_both_sides", "simplify"});
+    expect_trace("solve both sides", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("2*x + 4 = 12", "x", r, s, e);
+    }, "[\"4\"]", {"subtract_both_sides", "simplify", "divide_both_sides", "simplify"});
+    expect_trace("solve fractional coefficient", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("x/2 + 1 = 4", "x", r, s, e);
+    }, "[\"6\"]", {"subtract_both_sides", "multiply_both_sides"});
+    expect_trace("solve x on the right", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("4 = 2*x + 1", "x", r, s, e);
+    }, "[\"3/2\"]", {"swap_sides", "subtract_both_sides", "divide_both_sides"});
+    expect_trace("solve pure quadratic", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("2*x^2 - 8 = 0", "x", r, s, e);
+    }, "[\"2\",\"-2\"]", {"add_both_sides", "divide_both_sides", "square_root_both_sides"});
+    {
+        char *roots = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_solve_steps("2*x + 4 = 12", "x", &roots, &steps, &error);
+        const std::string trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find("\"operand\":\"4\"") != std::string::npos
+                && trace.find("\"operand\":\"2\"") != std::string::npos
+                && trace.find("-9 + ") == std::string::npos,
+            "both-sides steps report their operand: " + trace
+        );
+        math_sdk_free_string(roots);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+    }
     expect_trace("solve quadratic", [](char **r, char **s, char **e) {
         return math_sdk_solve_steps("x^2 - 5*x + 6 = 0", "x", r, s, e);
     }, "[\"2\",\"3\"]", {"discriminant", "quadratic_formula"});

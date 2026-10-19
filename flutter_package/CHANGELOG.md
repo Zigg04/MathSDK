@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.1
+
+- **Equation steps now read like a student's work.** Linear equations, and
+  quadratics without an `x` term, are solved by applying the same operation
+  to both sides: `9*x = 9` becomes `(9*x)/9 = 9/9` and then `x = 1`, instead
+  of `-9 + 9*x = 0`. New rules: `subtract_both_sides`, `add_both_sides`,
+  `multiply_both_sides` (used for fractional and `-1` coefficients),
+  `divide_both_sides`, `swap_sides` and `square_root_both_sides`.
+- Those steps carry the new `MathStep.operand`, naming what was applied,
+  such as `9`.
+- Equation steps write polynomials with the highest power first
+  (`x**2 - 5*x + 6`), as written by hand.
+
 ## 0.3.0
 
 - **Step-by-step solutions for every operation.** Each call now has a

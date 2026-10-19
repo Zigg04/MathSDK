@@ -41,7 +41,17 @@ void StepTrace::add(
     if (!force && same_text(before, after)) {
         return;
     }
-    steps_.push_back(Step{rule, before, after});
+    steps_.push_back(Step{rule, before, after, {}});
+}
+
+void StepTrace::operation(
+    const std::string &rule,
+    const std::string &before,
+    const std::string &after,
+    const std::string &operand
+)
+{
+    steps_.push_back(Step{rule, before, after, operand});
 }
 
 void StepTrace::append(const StepTrace &other)
@@ -67,6 +77,9 @@ std::string StepTrace::to_json() const
         entry["before"] = step.before;
         entry["after"] = step.after;
         entry["rule"] = step.rule;
+        if (!step.operand.empty()) {
+            entry["operand"] = step.operand;
+        }
         steps.push_back(std::move(entry));
     }
     return boost::json::serialize(steps);

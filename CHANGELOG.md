@@ -4,6 +4,13 @@ All notable changes to MathSDK are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- `math_sdk_solve_steps` solves linear equations, and quadratics without a
+  linear term, by applying one operation to both sides at a time, and
+  writes polynomials with the highest power first. Both-sides steps carry an
+  `operand` field.
+
 ### Fixed
 
 - `math_sdk_solve` no longer returns roots that make a denominator zero.

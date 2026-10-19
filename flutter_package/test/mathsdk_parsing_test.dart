@@ -171,6 +171,24 @@ void main() {
       );
     });
 
+    test('equation steps apply one operation to both sides', () {
+      final (roots, steps) = sdk.solveRootsWithSteps(
+        equation: '2*x + 4 = 12',
+        variable: 'x',
+      );
+      expect(roots, ['4']);
+      expect(rules(steps), [
+        'subtract_both_sides',
+        'simplify',
+        'divide_both_sides',
+        'simplify',
+      ]);
+      expect(steps.first.operand, '4');
+      expect(steps[2].operand, '2');
+      expect(steps[1].operand, isNull);
+      expect(steps.last.after, 'x = 4');
+    });
+
     test('solve system shows Cramer rule', () {
       final (solution, steps) = sdk.solveSystemWithSteps(
         equations: 'x + y = 3;x - y = 1',

@@ -60,7 +60,10 @@ MATHSDK_API MathSdkStatus math_sdk_evaluate(
  * `math_sdk_<operation>`, writes the exact same `out_result` and returns the
  * same status, and on success also writes `out_steps`: a JSON array of
  * `{"rule", "before", "after"}` objects describing how the result was
- * reached, in order. Free it with `math_sdk_free_string`.
+ * reached, in order. Free it with `math_sdk_free_string`. A step that applies
+ * an operation to both sides of an equation (`subtract_both_sides`,
+ * `add_both_sides`, `multiply_both_sides`, `divide_both_sides`) also carries
+ * an `operand` naming what was applied, such as `"9"`.
  *
  * `rule` is a stable snake_case identifier such as `power_rule`,
  * `quotient_rule`, `discriminant` or `cofactor_expansion`. `before` and

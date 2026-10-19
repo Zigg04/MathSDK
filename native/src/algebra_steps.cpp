@@ -12,6 +12,7 @@
 #include <symengine/rational.h>
 #include <symengine/solve.h>
 #include <symengine/subs.h>
+#include <symengine/test_visitors.h>
 #include <symengine/visitor.h>
 
 namespace mathsdk
@@ -111,9 +112,18 @@ std::vector<Expr> distinct_roots(const std::vector<Expr> &roots)
 namespace
 {
 
+// The k-th derivative at 0 over k!: exact for polynomials. SymEngine's own
+// `coeff` hangs when [poly] is a lone term such as `x` or `9`.
 Expr coefficient_of(const Expr &poly, const Var &x, int power)
 {
-    return SymEngine::coeff(*poly, *x, *SymEngine::integer(power));
+    auto derivative = SymEngine::expand(poly);
+    Expr factorial = SymEngine::one;
+    for (int k = 1; k <= power; ++k) {
+        derivative = SymEngine::diff(derivative, x);
+        factorial = SymEngine::mul(factorial, SymEngine::integer(k));
+    }
+    const SymEngine::map_basic_basic at_zero{{x, SymEngine::zero}};
+    return SymEngine::div(SymEngine::expand(SymEngine::subs(derivative, at_zero)), factorial);
 }
 
 std::vector<Expr> linear_roots(const Expr &a, const Expr &b, const Var &x, StepTrace *trace)
@@ -245,6 +255,166 @@ Expr rational_root(const Expr &poly, const Var &x, const std::vector<Expr> &coef
 
 } // namespace
 
+namespace
+{
+
+// `9*x - 9` rather than SymEngine's `-9 + 9*x`: highest power of `x` first,
+// the way equations are written by hand.
+std::string ordered(const Expr &expr, const Var &x)
+{
+    const SymEngine::set_basic variables{x};
+    if (!SymEngine::is_polynomial(*expr, variables)) {
+        return str(expr);
+    }
+    const auto expanded = SymEngine::expand(expr);
+    std::string out;
+    for (int power = polynomial_degree(expanded, x); power >= 0; --power) {
+        const auto coefficient = coefficient_of(expanded, x, power);
+        if (eq(*coefficient, *SymEngine::zero)) {
+            continue;
+        }
+        if (!SymEngine::is_a_Number(*coefficient)) {
+            return str(expr);
+        }
+        const bool negative =
+            SymEngine::down_cast<const SymEngine::Number &>(*coefficient).is_negative();
+        const auto magnitude = negative ? SymEngine::neg(coefficient) : coefficient;
+        std::string term;
+        if (power == 0) {
+            term = str(magnitude);
+        } else {
+            if (!eq(*magnitude, *SymEngine::one)) {
+                term = wrap(str(magnitude)) + "*";
+            }
+            term += x->get_name();
+            if (power > 1) {
+                term += "**" + std::to_string(power);
+            }
+        }
+        if (out.empty()) {
+            out = (negative ? "-" : "") + term;
+        } else {
+            out += (negative ? " - " : " + ") + term;
+        }
+    }
+    return out.empty() ? "0" : out;
+}
+
+std::string term_str(const std::string &term)
+{
+    return term.find(' ') != std::string::npos || term[0] == '-' ? "(" + term + ")" : term;
+}
+
+std::string equation_str(const Expr &lhs, const Expr &rhs, const Var &x)
+{
+    return ordered(lhs, x) + " = " + ordered(rhs, x);
+}
+
+// Removes `coefficient * x**power` from where it stands by applying the
+// opposite operation to both sides, then simplifies.
+void cancel_on_both_sides(
+    Expr &lhs,
+    Expr &rhs,
+    const Expr &coefficient,
+    int power,
+    const Var &x,
+    StepTrace &trace
+)
+{
+    const auto term = SymEngine::mul(coefficient, SymEngine::pow(x, SymEngine::integer(power)));
+    const bool subtract = !SymEngine::is_a_Number(*coefficient)
+        || !SymEngine::down_cast<const SymEngine::Number &>(*coefficient).is_negative();
+    const auto operand = ordered(subtract ? term : SymEngine::neg(term), x);
+    const auto sign = subtract ? " - " : " + ";
+    const auto shown = ordered(lhs, x) + sign + term_str(operand) + " = " + ordered(rhs, x) + sign
+        + term_str(operand);
+    trace.operation(
+        subtract ? "subtract_both_sides" : "add_both_sides",
+        equation_str(lhs, rhs, x),
+        shown,
+        operand
+    );
+    lhs = SymEngine::expand(SymEngine::sub(lhs, term));
+    rhs = SymEngine::expand(SymEngine::sub(rhs, term));
+    trace.add("simplify", shown, equation_str(lhs, rhs, x), true);
+}
+
+void multiply_both_sides(Expr &lhs, Expr &rhs, const Expr &factor, const Var &x, StepTrace &trace)
+{
+    const auto shown = wrap(ordered(lhs, x)) + "*" + wrap(str(factor)) + " = "
+        + wrap(ordered(rhs, x)) + "*" + wrap(str(factor));
+    trace.operation("multiply_both_sides", equation_str(lhs, rhs, x), shown, str(factor));
+    lhs = SymEngine::expand(SymEngine::mul(lhs, factor));
+    rhs = SymEngine::expand(SymEngine::mul(rhs, factor));
+    trace.add("simplify", shown, equation_str(lhs, rhs, x), true);
+}
+
+void divide_both_sides(Expr &lhs, Expr &rhs, const Expr &divisor, const Var &x, StepTrace &trace)
+{
+    const auto shown = wrap(ordered(lhs, x)) + "/" + wrap(str(divisor)) + " = "
+        + wrap(ordered(rhs, x)) + "/" + wrap(str(divisor));
+    trace.operation("divide_both_sides", equation_str(lhs, rhs, x), shown, str(divisor));
+    lhs = SymEngine::expand(SymEngine::div(lhs, divisor));
+    rhs = SymEngine::expand(SymEngine::div(rhs, divisor));
+    trace.add("simplify", shown, equation_str(lhs, rhs, x), true);
+}
+
+// Leaves `x**power` alone on the left: its terms move left, constants move
+// right, and its coefficient is divided out.
+void isolate_power(Expr &lhs, Expr &rhs, int power, const Var &x, StepTrace &trace)
+{
+    if (eq(*coefficient_of(lhs, x, power), *SymEngine::zero)) {
+        trace.add("swap_sides", equation_str(lhs, rhs, x), equation_str(rhs, lhs, x), true);
+        std::swap(lhs, rhs);
+    }
+    const auto on_right = coefficient_of(rhs, x, power);
+    if (!eq(*on_right, *SymEngine::zero)) {
+        cancel_on_both_sides(lhs, rhs, on_right, power, x, trace);
+    }
+    const auto constant = coefficient_of(lhs, x, 0);
+    if (!eq(*constant, *SymEngine::zero)) {
+        cancel_on_both_sides(lhs, rhs, constant, 0, x, trace);
+    }
+    const auto coefficient = coefficient_of(lhs, x, power);
+    if (eq(*coefficient, *SymEngine::one)) {
+        return;
+    }
+    if (SymEngine::is_a<SymEngine::Rational>(*coefficient) || eq(*coefficient, *SymEngine::minus_one)) {
+        multiply_both_sides(lhs, rhs, SymEngine::div(SymEngine::one, coefficient), x, trace);
+    } else {
+        divide_both_sides(lhs, rhs, coefficient, x, trace);
+    }
+}
+
+std::vector<Expr> solve_linear(Expr lhs, Expr rhs, const Var &x, StepTrace &trace)
+{
+    isolate_power(lhs, rhs, 1, x, trace);
+    return {rhs};
+}
+
+std::vector<Expr> solve_quadratic(Expr lhs, Expr rhs, const Var &x, StepTrace &trace)
+{
+    const auto zero_form = SymEngine::expand(SymEngine::sub(lhs, rhs));
+    const auto b = coefficient_of(zero_form, x, 1);
+    if (!eq(*b, *SymEngine::zero)) {
+        if (!eq(*rhs, *SymEngine::zero)) {
+            trace.add("move_terms", equation_str(lhs, rhs, x), ordered(zero_form, x) + " = 0", true);
+        }
+        return quadratic_roots(coefficient_of(zero_form, x, 2), b, coefficient_of(zero_form, x, 0), x, &trace);
+    }
+
+    isolate_power(lhs, rhs, 2, x, trace);
+    const auto root = SymEngine::sqrt(rhs);
+    const auto roots = distinct_roots({SymEngine::neg(root), root});
+    const auto both = x->get_name() + " = -sqrt(" + str(rhs) + "), " + x->get_name() + " = sqrt("
+        + str(rhs) + ")";
+    trace.add("square_root_both_sides", equation_str(lhs, rhs, x), both, true);
+    trace.add("simplify", both, roots_str(x, roots));
+    return roots;
+}
+
+} // namespace
+
 bool factor_polynomial_roots(
     const Expr &poly,
     const Var &x,
@@ -267,7 +437,7 @@ bool factor_polynomial_roots(
         if (trace != nullptr && !eq(*root, *SymEngine::zero)) {
             trace->add(
                 "rational_root_test",
-                replace_symbol(str(current), x->get_name(), str(root)),
+                replace_symbol(ordered(current, x), x->get_name(), str(root)),
                 "0",
                 true
             );
@@ -286,8 +456,8 @@ bool factor_polynomial_roots(
         if (trace != nullptr) {
             trace->add(
                 "polynomial_division",
-                wrap(str(current)) + "/" + wrap(str(SymEngine::sub(x, root))),
-                str(next),
+                wrap(ordered(current, x)) + "/" + wrap(ordered(SymEngine::sub(x, root), x)),
+                ordered(next, x),
                 true
             );
         }
@@ -313,6 +483,27 @@ bool factor_polynomial_roots(
     return true;
 }
 
+void check_roots(
+    const std::vector<Expr> &candidates,
+    const std::vector<Expr> &roots,
+    const Var &x,
+    StepTrace &trace
+)
+{
+    for (const auto &root : roots) {
+        bool found = false;
+        for (const auto &candidate : candidates) {
+            found = found || equivalent(root, candidate);
+        }
+        if (!found) {
+            throw std::runtime_error("solve trace disagrees with the result");
+        }
+    }
+    if (roots.size() < distinct_roots(candidates).size()) {
+        trace.add("discard_roots", roots_str(x, candidates), roots_str(x, roots), true);
+    }
+}
+
 void trace_solve(
     const std::string &equation,
     const Var &x,
@@ -322,23 +513,42 @@ void trace_solve(
 )
 {
     const auto equals = equation.find('=');
+    const auto lhs = SymEngine::parse(equation.substr(0, equals));
+    const Expr rhs = equals == std::string::npos
+        ? Expr(SymEngine::zero)
+        : SymEngine::parse(equation.substr(equals + 1));
+
+    if (SymEngine::is_polynomial(*zero_form, SymEngine::set_basic{x})) {
+        const auto expanded_lhs = SymEngine::expand(lhs);
+        const auto expanded_rhs = SymEngine::expand(rhs);
+        if (!eq(*expanded_lhs, *lhs) || !eq(*expanded_rhs, *rhs)) {
+            trace.add(
+                "expand",
+                str(lhs) + " = " + str(rhs),
+                equation_str(expanded_lhs, expanded_rhs, x)
+            );
+        }
+        const auto degree = polynomial_degree(SymEngine::expand(zero_form), x);
+        if (degree == 1 || degree == 2) {
+            const auto candidates = degree == 1
+                ? solve_linear(expanded_lhs, expanded_rhs, x, trace)
+                : solve_quadratic(expanded_lhs, expanded_rhs, x, trace);
+            check_roots(candidates, roots, x, trace);
+            return;
+        }
+    }
+
     if (equals != std::string::npos) {
-        trace.add(
-            "move_terms",
-            canonical(equation.substr(0, equals)) + " = "
-                + canonical(equation.substr(equals + 1)),
-            str(zero_form) + " = 0"
-        );
+        trace.add("move_terms", equation_str(lhs, rhs, x), ordered(zero_form, x) + " = 0");
     }
 
     Expr numerator;
     Expr denominator;
     SymEngine::as_numer_denom(zero_form, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
     if (!eq(*denominator, *SymEngine::one)) {
-        trace.add("clear_denominators", str(zero_form) + " = 0", str(numerator) + " = 0");
+        trace.add("clear_denominators", str(zero_form) + " = 0", ordered(numerator, x) + " = 0");
     }
     const auto expanded = SymEngine::expand(numerator);
-    trace.add("expand", str(numerator) + " = 0", str(expanded) + " = 0");
 
     const auto degree = polynomial_degree(expanded, x);
     std::vector<Expr> candidates;
@@ -362,21 +572,9 @@ void trace_solve(
         for (const auto &root : solved->get_args()) {
             candidates.push_back(root);
         }
-        trace.add("solve_polynomial", str(expanded) + " = 0", roots_str(x, candidates), true);
+        trace.add("solve_polynomial", ordered(expanded, x) + " = 0", roots_str(x, candidates), true);
     }
-
-    for (const auto &root : roots) {
-        bool found = false;
-        for (const auto &candidate : candidates) {
-            found = found || equivalent(root, candidate);
-        }
-        if (!found) {
-            throw std::runtime_error("solve trace disagrees with the result");
-        }
-    }
-    if (roots.size() < candidates.size()) {
-        trace.add("discard_roots", roots_str(x, candidates), roots_str(x, roots), true);
-    }
+    check_roots(candidates, roots, x, trace);
 }
 
 Expr trace_determinant(const DenseMatrix &matrix, StepTrace &trace)

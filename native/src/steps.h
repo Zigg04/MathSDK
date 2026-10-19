@@ -30,6 +30,14 @@ public:
         const std::string &after,
         bool force = false
     );
+    // A step that applies an operation with [operand] to both sides, such as
+    // dividing by `9`; the operand is reported so clients can name it.
+    void operation(
+        const std::string &rule,
+        const std::string &before,
+        const std::string &after,
+        const std::string &operand
+    );
     void append(const StepTrace &other);
     void clear();
     bool empty() const;
@@ -40,6 +48,7 @@ private:
         std::string rule;
         std::string before;
         std::string after;
+        std::string operand;
     };
     std::vector<Step> steps_;
 };
