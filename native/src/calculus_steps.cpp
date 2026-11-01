@@ -9,8 +9,10 @@
 #include <symengine/infinity.h>
 #include <symengine/mul.h>
 #include <symengine/pow.h>
+#include <symengine/rational.h>
 #include <symengine/series_generic.h>
 #include <symengine/subs.h>
+#include <symengine/test_visitors.h>
 #include <symengine/visitor.h>
 
 namespace mathsdk
@@ -216,6 +218,90 @@ std::string series_text(const Series &series, const Var &h, unsigned precision)
     return text + " + O(" + h->get_name() + "**" + std::to_string(last + 1) + ")";
 }
 
+bool notable_limit(
+    const Expr &f,
+    const Var &x,
+    const Expr &target,
+    const std::string &limit,
+    const std::string &result,
+    StepTrace &trace
+)
+{
+    if (!eq(*target, *SymEngine::zero)) {
+        return false;
+    }
+    const std::pair<Expr, Expr> forms[] = {
+        {SymEngine::div(SymEngine::sin(x), x), SymEngine::one},
+        {SymEngine::div(SymEngine::tan(x), x), SymEngine::one},
+        {SymEngine::div(SymEngine::sub(SymEngine::exp(x), SymEngine::one), x), SymEngine::one},
+        {SymEngine::div(SymEngine::log(SymEngine::add(SymEngine::one, x)), x), SymEngine::one},
+        {
+            SymEngine::div(SymEngine::sub(SymEngine::one, SymEngine::cos(x)), SymEngine::pow(x, SymEngine::integer(2))),
+            SymEngine::rational(1, 2),
+        },
+    };
+    for (const auto &[form, value] : forms) {
+        if (equivalent(f, form) && same_text(str(value), result)) {
+            trace.add("notable_limit", limit, result, true);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cancel_common_root(
+    Expr numerator,
+    Expr denominator,
+    const Var &x,
+    const Expr &target,
+    const std::string &result,
+    StepTrace &trace
+)
+{
+    const SymEngine::set_basic variables{x};
+    if (!SymEngine::is_polynomial(*numerator, variables) || !SymEngine::is_polynomial(*denominator, variables)) {
+        return false;
+    }
+    const auto vanishes = [&](const Expr &poly) {
+        return polynomial_degree(poly, x) > 0
+            && eq(*SymEngine::expand(substitute(poly, x, target)), *SymEngine::zero);
+    };
+    const auto fraction = [&](const Expr &top, const Expr &bottom) {
+        return eq(*bottom, *SymEngine::one) ? ordered(top, x)
+                                            : wrap(ordered(top, x)) + "/" + wrap(ordered(bottom, x));
+    };
+    const auto factor = ordered(SymEngine::sub(x, target), x);
+    const auto times = [&](const Expr &rest) {
+        return eq(*rest, *SymEngine::one) ? factor : wrap(factor) + "*" + wrap(ordered(rest, x));
+    };
+
+    StepTrace steps;
+    while (vanishes(numerator) && vanishes(denominator)) {
+        const auto top = divide_by_root(numerator, x, target);
+        const auto bottom = divide_by_root(denominator, x, target);
+        const auto factored = wrap(times(top)) + "/" + wrap(times(bottom));
+        steps.add("factor", fraction(numerator, denominator), factored, true);
+        numerator = top;
+        denominator = bottom;
+        steps.add("cancel_common_factor", factored, fraction(numerator, denominator), true);
+    }
+    if (steps.empty() || vanishes(denominator)) {
+        return false;
+    }
+    const auto value = substitute(SymEngine::div(numerator, denominator), x, target);
+    if (!same_text(str(value), result)) {
+        return false;
+    }
+    steps.add(
+        "direct_substitution",
+        "Limit(" + fraction(numerator, denominator) + ", " + x->get_name() + ", " + str(target) + ")",
+        result,
+        true
+    );
+    trace.append(steps);
+    return true;
+}
+
 } // namespace
 
 void trace_derivative(const Expr &f, const Var &x, int order, StepTrace &trace)
@@ -265,6 +351,10 @@ void trace_limit(
             + wrap(str(substitute(denominator, x, target))),
         true
     );
+    if (notable_limit(f, x, target, limit, result, trace)
+        || cancel_common_root(numerator, denominator, x, target, result, trace)) {
+        return;
+    }
 
     const auto h = SymEngine::symbol(SymEngine::has_symbol(*f, *SymEngine::symbol("h")) ? "u" : "h");
     const auto shifted = substitute(f, x, SymEngine::add(target, h));

@@ -97,6 +97,8 @@ void trace_series(
 
 int polynomial_degree(const Expr &poly, const Var &x);
 std::vector<Expr> distinct_roots(const std::vector<Expr> &roots);
+std::string ordered(const Expr &expr, const Var &x);
+Expr divide_by_root(const Expr &poly, const Var &x, const Expr &root);
 
 // Finds every root of a polynomial with rational coefficients by testing
 // rational candidates and dividing them out down to a quadratic. False when

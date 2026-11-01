@@ -159,6 +159,16 @@ std::vector<Expr> quadratic_roots(
         SymEngine::div(SymEngine::add(SymEngine::neg(b), root), twice_a),
     });
     if (trace != nullptr) {
+        const auto poly = SymEngine::add(
+            SymEngine::add(SymEngine::mul(a, SymEngine::pow(x, SymEngine::integer(2))), SymEngine::mul(b, x)),
+            c
+        );
+        trace->add(
+            "identify_coefficients",
+            ordered(poly, x) + " = 0",
+            "a = " + str(a) + ", b = " + str(b) + ", c = " + str(c),
+            true
+        );
         trace->add(
             "discriminant",
             wrap(str(b)) + "**2 - 4*" + wrap(str(a)) + "*" + wrap(str(c)),
@@ -255,8 +265,17 @@ Expr rational_root(const Expr &poly, const Var &x, const std::vector<Expr> &coef
 
 } // namespace
 
-namespace
+Expr divide_by_root(const Expr &poly, const Var &x, const Expr &root)
 {
+    const auto expanded = SymEngine::expand(poly);
+    Expr carry = SymEngine::zero;
+    Expr quotient = SymEngine::zero;
+    for (int k = polynomial_degree(expanded, x); k >= 1; --k) {
+        carry = SymEngine::add(coefficient_of(expanded, x, k), SymEngine::mul(carry, root));
+        quotient = SymEngine::add(quotient, SymEngine::mul(carry, SymEngine::pow(x, SymEngine::integer(k - 1))));
+    }
+    return SymEngine::expand(quotient);
+}
 
 // `9*x - 9` rather than SymEngine's `-9 + 9*x`: highest power of `x` first,
 // the way equations are written by hand.
@@ -299,6 +318,9 @@ std::string ordered(const Expr &expr, const Var &x)
     }
     return out.empty() ? "0" : out;
 }
+
+namespace
+{
 
 std::string term_str(const std::string &term)
 {
@@ -443,16 +465,7 @@ bool factor_polynomial_roots(
             );
         }
 
-        std::vector<Expr> quotient(degree);
-        Expr carry = SymEngine::zero;
-        for (int k = degree; k >= 1; --k) {
-            carry = SymEngine::add(coefficients[k], SymEngine::mul(carry, root));
-            quotient[k - 1] = carry;
-        }
-        Expr next = SymEngine::zero;
-        for (int k = 0; k < degree; ++k) {
-            next = SymEngine::add(next, SymEngine::mul(quotient[k], SymEngine::pow(x, SymEngine::integer(k))));
-        }
+        const auto next = divide_by_root(current, x, root);
         if (trace != nullptr) {
             trace->add(
                 "polynomial_division",
@@ -546,7 +559,11 @@ void trace_solve(
     Expr denominator;
     SymEngine::as_numer_denom(zero_form, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
     if (!eq(*denominator, *SymEngine::one)) {
-        trace.add("clear_denominators", str(zero_form) + " = 0", ordered(numerator, x) + " = 0");
+        const auto fraction = wrap(ordered(numerator, x)) + "/" + wrap(ordered(denominator, x)) + " = 0";
+        if (SymEngine::is_a<SymEngine::Add>(*zero_form)) {
+            trace.add("common_denominator", ordered(zero_form, x) + " = 0", fraction);
+        }
+        trace.add("clear_denominators", fraction, ordered(numerator, x) + " = 0");
     }
     const auto expanded = SymEngine::expand(numerator);
 
@@ -555,7 +572,7 @@ void trace_solve(
     if (degree == 0) {
         trace.add("contradiction", str(expanded) + " = 0", "EmptySet", true);
     } else if (degree == 1) {
-        candidates = linear_roots(coefficient_of(expanded, x, 1), coefficient_of(expanded, x, 0), x, &trace);
+        candidates = solve_linear(expanded, SymEngine::zero, x, trace);
     } else if (degree == 2) {
         candidates = quadratic_roots(
             coefficient_of(expanded, x, 2),

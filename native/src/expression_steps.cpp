@@ -5,6 +5,14 @@
 #include <memory>
 #include <stdexcept>
 
+#include <symengine/add.h>
+#include <symengine/constants.h>
+#include <symengine/integer.h>
+#include <symengine/mul.h>
+#include <symengine/ntheory.h>
+#include <symengine/parser.h>
+#include <symengine/rational.h>
+
 namespace mathsdk
 {
 
@@ -230,6 +238,16 @@ std::string factor(const std::string &text, bool leading)
     return is_sum(text) || (negative && !leading) ? "(" + text + ")" : text;
 }
 
+bool fraction_parts(const std::string &text, Expr &numerator, Expr &denominator)
+{
+    const auto value = SymEngine::parse(text);
+    if (!SymEngine::is_a<SymEngine::Integer>(*value) && !SymEngine::is_a<SymEngine::Rational>(*value)) {
+        return false;
+    }
+    SymEngine::as_numer_denom(value, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+    return true;
+}
+
 class Reducer
 {
 public:
@@ -246,12 +264,14 @@ public:
         case Kind::Add: {
             const auto left = reduce(*node.args[0]);
             const auto right = reduce(*node.args[1]);
-            return step("add", left + " + " + factor(right, false));
+            const auto sum = fractions(left, right, true);
+            return sum.empty() ? step("add", left + " + " + factor(right, false)) : sum;
         }
         case Kind::Subtract: {
             const auto left = reduce(*node.args[0]);
             const auto right = reduce(*node.args[1]);
-            return step("subtract", left + " - " + factor(right, false));
+            const auto difference = fractions(left, right, false);
+            return difference.empty() ? step("subtract", left + " - " + factor(right, false)) : difference;
         }
         case Kind::Multiply: {
             const auto left = reduce(*node.args[0]);
@@ -282,6 +302,41 @@ public:
 
 private:
     StepTrace &trace_;
+
+    std::string fractions(const std::string &left, const std::string &right, bool adding)
+    {
+        Expr left_numerator;
+        Expr left_denominator;
+        Expr right_numerator;
+        Expr right_denominator;
+        if (!fraction_parts(left, left_numerator, left_denominator)
+            || !fraction_parts(right, right_numerator, right_denominator)
+            || (SymEngine::eq(*left_denominator, *SymEngine::one)
+                && SymEngine::eq(*right_denominator, *SymEngine::one))) {
+            return {};
+        }
+        const Expr common = SymEngine::lcm(
+            SymEngine::down_cast<const SymEngine::Integer &>(*left_denominator),
+            SymEngine::down_cast<const SymEngine::Integer &>(*right_denominator)
+        );
+        const auto scaled_left = SymEngine::mul(left_numerator, SymEngine::div(common, left_denominator));
+        const auto scaled_right = SymEngine::mul(right_numerator, SymEngine::div(common, right_denominator));
+        const auto sign = adding ? " + " : " - ";
+        const auto over_common = wrap(str(scaled_left)) + "/" + str(common) + sign
+            + wrap(str(scaled_right)) + "/" + str(common);
+        if (!SymEngine::eq(*left_denominator, *common) || !SymEngine::eq(*right_denominator, *common)) {
+            trace_.add("common_denominator", left + sign + factor(right, false), over_common, true);
+        }
+        const auto total = adding ? SymEngine::add(scaled_left, scaled_right)
+                                  : SymEngine::sub(scaled_left, scaled_right);
+        const bool negative = SymEngine::down_cast<const SymEngine::Integer &>(*total).is_negative();
+        const auto combined = (negative ? "-" : "") + str(negative ? SymEngine::neg(total) : total)
+            + "/" + str(common);
+        trace_.add(adding ? "add_numerators" : "subtract_numerators", over_common, combined, true);
+        const auto after = canonical(combined);
+        trace_.add("simplify_fraction", combined, after);
+        return after;
+    }
 
     std::string step(const char *rule, const std::string &before)
     {

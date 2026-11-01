@@ -634,13 +634,13 @@ int main()
 
 
     expect_steps("2 + 3 * 4", "14", 2);
-    expect_steps("1/3 + 1/6", "1/2", 1);
+    expect_steps("1/3 + 1/6", "1/2", 3);
     expect_steps("2^10", "1024", 1);
     expect_steps("sqrt(16)", "4", 1);
     expect_steps("(2 + 3) * 4", "20", 2);
     expect_steps("7", "7", 1);
     expect_steps(
-        "1/3037000500 + 1/3037000501", "6074001001/9223372040037250500", 1
+        "1/3037000500 + 1/3037000501", "6074001001/9223372040037250500", 2
     );
     expect_steps("sqrt(2)", "sqrt(2)", 1);
     expect_steps("2*x + 3*x", "5*x", 1);
@@ -876,7 +876,31 @@ int main()
     }
     expect_trace("solve quadratic", [](char **r, char **s, char **e) {
         return math_sdk_solve_steps("x^2 - 5*x + 6 = 0", "x", r, s, e);
-    }, "[\"2\",\"3\"]", {"discriminant", "quadratic_formula"});
+    }, "[\"2\",\"3\"]", {"identify_coefficients", "discriminant", "quadratic_formula"});
+    {
+        char *roots = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_solve_steps("x^2 - 5*x + 6 = 0", "x", &roots, &steps, &error);
+        const std::string trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find("\"before\":\"x**2 - 5*x + 6 = 0\"") != std::string::npos
+                && trace.find("\"after\":\"a = 1, b = -5, c = 6\"") != std::string::npos,
+            "quadratic names its coefficients: " + trace
+        );
+        math_sdk_free_string(roots);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+    }
+    expect_trace("solve with x in a denominator", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("1/x + 2 = 5", "x", r, s, e);
+    }, "[\"1/3\"]", {
+        "move_terms",
+        "common_denominator",
+        "clear_denominators",
+        "subtract_both_sides",
+        "divide_both_sides",
+    });
     expect_trace("solve rational", [](char **r, char **s, char **e) {
         return math_sdk_solve_steps("(x^2 - 1)/(x - 1) = 0", "x", r, s, e);
     }, "[\"-1\"]", {"clear_denominators", "quadratic_formula", "discard_roots"});
@@ -889,9 +913,65 @@ int main()
     expect_trace("limit direct", [](char **r, char **s, char **e) {
         return math_sdk_limit_steps("x^2 + 1", "x", "2", 0, r, s, e);
     }, "5", {"direct_substitution"});
-    expect_trace("limit indeterminate", [](char **r, char **s, char **e) {
+    expect_trace("limit notable", [](char **r, char **s, char **e) {
         return math_sdk_limit_steps("sin(x)/x", "x", "0", 0, r, s, e);
-    }, "1", {"indeterminate_form", "shift_variable", "series_expansion", "leading_term"});
+    }, "1", {"indeterminate_form", "notable_limit"});
+    expect_trace("limit notable cosine", [](char **r, char **s, char **e) {
+        return math_sdk_limit_steps("(1 - cos(x))/x^2", "x", "0", 0, r, s, e);
+    }, "1/2", {"indeterminate_form", "notable_limit"});
+    expect_trace("limit by factoring", [](char **r, char **s, char **e) {
+        return math_sdk_limit_steps("(x^2 - 4)/(x - 2)", "x", "2", 0, r, s, e);
+    }, "4", {"indeterminate_form", "factor", "cancel_common_factor", "direct_substitution"});
+    {
+        char *value = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_limit_steps("(x^2 - 4)/(x - 2)", "x", "2", 0, &value, &steps, &error);
+        const std::string trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find("\"after\":\"((x - 2)*(x + 2))/(x - 2)\"") != std::string::npos
+                && trace.find("\"after\":\"x + 2\"") != std::string::npos
+                && trace.find("series_expansion") == std::string::npos,
+            "limit factors out x - 2: " + trace
+        );
+        math_sdk_free_string(value);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+    }
+    expect_trace("limit with a double root", [](char **r, char **s, char **e) {
+        return math_sdk_limit_steps("(x^2 - 2*x + 1)/(x^2 - 1)", "x", "1", 0, r, s, e);
+    }, "0", {"indeterminate_form", "factor", "cancel_common_factor", "direct_substitution"});
+    expect_trace("limit by series", [](char **r, char **s, char **e) {
+        return math_sdk_limit_steps("(exp(x) - 1 - x)/x^2", "x", "0", 0, r, s, e);
+    }, "1/2", {"indeterminate_form", "shift_variable", "series_expansion", "leading_term"});
+    expect_trace("add fractions", [](char **r, char **s, char **e) {
+        return math_sdk_evaluate_steps("2/3 + 5/6", r, s, e);
+    }, "3/2", {"common_denominator", "add_numerators", "simplify_fraction"});
+    {
+        char *value = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_evaluate_steps("2/3 + 5/6", &value, &steps, &error);
+        const std::string trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find("\"after\":\"4/6 + 5/6\"") != std::string::npos
+                && trace.find("\"after\":\"9/6\"") != std::string::npos,
+            "fractions are added over 6: " + trace
+        );
+        math_sdk_free_string(value);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+    }
+    expect_trace("add fractions with one denominator", [](char **r, char **s, char **e) {
+        return math_sdk_evaluate_steps("1/4 + 1/4", r, s, e);
+    }, "1/2", {"add_numerators", "simplify_fraction"});
+    expect_trace("subtract fractions", [](char **r, char **s, char **e) {
+        return math_sdk_evaluate_steps("5/6 - 1/3", r, s, e);
+    }, "1/2", {"common_denominator", "subtract_numerators", "simplify_fraction"});
+    expect_trace("add an integer and a fraction", [](char **r, char **s, char **e) {
+        return math_sdk_evaluate_steps("2 + 1/3", r, s, e);
+    }, "7/3", {"common_denominator", "add_numerators"});
+    expect_steps("1/2 - 3/4", "-1/4", 2);
     expect_trace("integral indefinite", [](char **r, char **s, char **e) {
         return math_sdk_integral_steps("3*x**2 + cos(2*x)", "x", nullptr, nullptr, r, s, e);
     }, "x**3 + (1/2)*sin(2*x) + C",

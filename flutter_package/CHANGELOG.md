@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.2
+
+- **Step traces follow the method taught in school.**
+  - Quadratics name their coefficients first: the new
+    `identify_coefficients` step (`x**2 - 5*x + 6 = 0` →
+    `a = 1, b = -5, c = 6`) comes before the discriminant.
+  - Adding or subtracting numeric fractions goes through a common
+    denominator: `common_denominator`, `add_numerators` or
+    `subtract_numerators`, then `simplify_fraction`.
+  - A `0/0` limit of a quotient of polynomials factors out `x - a` and
+    cancels it (`factor`, `cancel_common_factor`, `direct_substitution`)
+    instead of expanding a series. `sin(x)/x`, `tan(x)/x`, `(exp(x) - 1)/x`,
+    `log(1 + x)/x` and `(1 - cos(x))/x**2` at `0` are recognized as notable
+    limits (`notable_limit`).
+  - An equation with `x` in a denominator is written over a common
+    denominator before clearing it, and the resulting linear equation is
+    solved with both-sides steps.
+- No API changes: results are the same, only the traces gain steps.
+
 ## 0.3.1
 
 - **Equation steps now read like a student's work.** Linear equations, and

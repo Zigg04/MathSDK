@@ -6,6 +6,21 @@ All notable changes to MathSDK are documented in this file.
 
 ### Changed
 
+- Step traces follow the method taught in school:
+  - Quadratics name their coefficients first (`identify_coefficients`:
+    `x**2 - 5*x + 6 = 0` → `a = 1, b = -5, c = 6`) before the discriminant.
+  - `math_sdk_evaluate_steps` adds and subtracts numeric fractions over a
+    common denominator: `common_denominator`, `add_numerators` or
+    `subtract_numerators`, then `simplify_fraction`.
+  - `math_sdk_limit_steps` resolves a `0/0` quotient of polynomials by
+    factoring out `x - a` and cancelling it (`factor`,
+    `cancel_common_factor`, `direct_substitution`), and recognizes the
+    notable limits `sin(x)/x`, `tan(x)/x`, `(exp(x) - 1)/x`,
+    `log(1 + x)/x` and `(1 - cos(x))/x**2` at `0` (`notable_limit`). The
+    series expansion remains the fallback.
+  - `math_sdk_solve_steps` writes an equation with `x` in a denominator over
+    a common denominator before clearing it, and solves the resulting
+    linear equation with both-sides steps.
 - `math_sdk_solve_steps` solves linear equations, and quadratics without a
   linear term, by applying one operation to both sides at a time, and
   writes polynomials with the highest power first. Both-sides steps carry an
