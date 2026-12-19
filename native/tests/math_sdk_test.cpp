@@ -609,6 +609,92 @@ void expect_ode_error(
     math_sdk_free_string(error);
 }
 
+void expect_antiderivative(const char *integrand, const char *expected)
+{
+    char *result = nullptr;
+    char *error = nullptr;
+    const auto status = math_sdk_integral(integrand, "x", nullptr, nullptr, &result, &error);
+    const auto label = std::string("integral of ") + integrand;
+    check(status == MATHSDK_STATUS_OK, label + " status: " + (error ? error : ""));
+
+    if (result != nullptr) {
+        std::string antiderivative(result);
+        const auto constant = antiderivative.rfind(" + C");
+        check(constant != std::string::npos, label + " ends with + C: " + antiderivative);
+        antiderivative = antiderivative.substr(0, constant);
+        char *comparison = nullptr;
+        char *comparison_error = nullptr;
+        math_sdk_equivalent(antiderivative.c_str(), expected, "x", &comparison, &comparison_error);
+        check(
+            comparison != nullptr
+                && std::string(comparison).rfind("{\"equivalent\":true", 0) == 0,
+            label + ": got [" + antiderivative + "] expected [" + expected + "]"
+        );
+        math_sdk_free_string(comparison);
+        math_sdk_free_string(comparison_error);
+    }
+
+    math_sdk_free_string(result);
+    math_sdk_free_string(error);
+}
+
+void expect_limit_correct_or_unsupported(
+    const char *expression,
+    const char *target,
+    const char *correct,
+    int direction = 0
+)
+{
+    char *result = nullptr;
+    char *error = nullptr;
+    const auto status = math_sdk_limit(expression, "x", target, direction, &result, &error);
+    const auto label = std::string("limit ") + expression + " at " + target;
+
+    if (status == MATHSDK_STATUS_OK) {
+        check(
+            result != nullptr && std::strcmp(result, correct) == 0,
+            label + ": got [" + (result ? result : "(null)") + "] expected [" + correct + "]"
+        );
+    } else {
+        check(status == MATHSDK_STATUS_NOT_IMPLEMENTED, label + " fails only as NOT_IMPLEMENTED");
+    }
+
+    math_sdk_free_string(result);
+    math_sdk_free_string(error);
+}
+
+void expect_equivalent(const char *a, const char *b, const char *expected)
+{
+    char *result = nullptr;
+    char *error = nullptr;
+    const auto status = math_sdk_equivalent(a, b, "x", &result, &error);
+    const auto label = std::string(a) + " vs " + b;
+
+    check(status == MATHSDK_STATUS_OK, label + " equivalent status: " + (error ? error : ""));
+    check(
+        result != nullptr && std::strcmp(result, expected) == 0,
+        label + " equivalent: got [" + (result ? result : "(null)") + "] expected [" + expected + "]"
+    );
+
+    math_sdk_free_string(result);
+    math_sdk_free_string(error);
+}
+
+void expect_equivalent_error(const char *a, const char *b, const char *variable, MathSdkStatus expected)
+{
+    char *result = nullptr;
+    char *error = nullptr;
+    const auto status = math_sdk_equivalent(a, b, variable, &result, &error);
+    const auto label = std::string(a) + " vs " + b;
+
+    check(status == expected, label + " equivalent error status");
+    check(result == nullptr, label + " equivalent error result");
+    check(error != nullptr, label + " equivalent error message");
+
+    math_sdk_free_string(result);
+    math_sdk_free_string(error);
+}
+
 } // namespace
 
 int main()
@@ -735,7 +821,7 @@ int main()
     expect_limit_error("x", "x", "0", 2, MATHSDK_STATUS_INVALID_ARGUMENT);
 
     expect_integral("x^2", "x", nullptr, nullptr, "(1/3)*x**3 + C");
-    expect_integral("2*x + 3", "x", nullptr, nullptr, "3*x + x**2 + C");
+    expect_integral("2*x + 3", "x", nullptr, nullptr, "x**2 + 3*x + C");
     expect_integral("cos(2*x)", "x", nullptr, nullptr, "(1/2)*sin(2*x) + C");
     expect_integral("x^2", "x", "0", "3", "9");
     expect_integral("1/x", "x", "1", "2", "log(2)");
@@ -743,8 +829,8 @@ int main()
     expect_integral_error("1/(x-5)", "x", "0", nullptr, MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_integral_error("1/x", "x", "0", "1", MATHSDK_STATUS_NOT_IMPLEMENTED);
     expect_integral_error("1/x", "x", "-1", "1", MATHSDK_STATUS_NOT_IMPLEMENTED);
-    expect_integral_error("tan(x)", "x", nullptr, nullptr, MATHSDK_STATUS_NOT_IMPLEMENTED);
-    expect_integral_error("x*sin(x)", "x", nullptr, nullptr, MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_integral_error("exp(x**2)", "x", nullptr, nullptr, MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_integral_error("sin(x)/x", "x", nullptr, nullptr, MATHSDK_STATUS_NOT_IMPLEMENTED);
     expect_integral_error("", "x", nullptr, nullptr, MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_integral_error("x^2", "2", nullptr, nullptr, MATHSDK_STATUS_INVALID_ARGUMENT);
 
@@ -793,7 +879,7 @@ int main()
 
     expect_ode("x", "y", "x", "y", "log(y) = (1/2)*x**2 + C");
     expect_ode("x", "1", "x", "y", "y = (1/2)*x**2 + C");
-    expect_ode_error("tan(x)", "1", "x", "y", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_ode_error("exp(x**2)", "1", "x", "y", MATHSDK_STATUS_NOT_IMPLEMENTED);
     expect_ode_error("x", "0", "x", "y", MATHSDK_STATUS_DIVISION_BY_ZERO);
     expect_ode_error("x", "y", "x", "x", MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_ode_error("x", "y", "2", "y", MATHSDK_STATUS_INVALID_ARGUMENT);
@@ -827,7 +913,7 @@ int main()
     }, "14", {"multiply", "add"});
     expect_trace("substitute", [](char **r, char **s, char **e) {
         return math_sdk_substitute_steps("x^2 + 2*x + 1", "x", "3", r, s, e);
-    }, "16", {"substitute", "multiply", "add", "power", "add"});
+    }, "16", {"substitute", "power", "multiply", "add", "add"});
     expect_trace("derivative sum", [](char **r, char **s, char **e) {
         return math_sdk_derivative_steps("3*x**2 + sin(2*x)", "x", 1, r, s, e);
     }, "6*x + 2*cos(2*x)", {"power_rule", "constant_multiple", "chain_rule", "sum_rule"});
@@ -836,7 +922,7 @@ int main()
     }, "x*exp(x) + exp(x)", {"exponential_rule", "product_rule"});
     expect_trace("derivative quotient", [](char **r, char **s, char **e) {
         return math_sdk_derivative_steps("x/(x + 1)", "x", 1, r, s, e);
-    }, "-x/(1 + x)**2 + (1 + x)**(-1)", {"quotient_rule"});
+    }, "-x/(x + 1)**2 + (x + 1)**(-1)", {"quotient_rule"});
     expect_trace("derivative second order", [](char **r, char **s, char **e) {
         return math_sdk_derivative_steps("x**3", "x", 2, r, s, e);
     }, "6*x", {"power_rule", "constant_multiple"});
@@ -998,11 +1084,406 @@ int main()
         return math_sdk_derivative_steps("abs(x)", "x", 1, r, s, e);
     }, "Derivative(abs(x), x)", {"differentiate"});
 
+    expect_result("1 + x", "x + 1");
+    expect_result("3 - x^2 + 2*x", "-x**2 + 2*x + 3");
+    expect_steps("12*x + 3*x - 4", "15*x - 4", 1);
+    {
+        char *value = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_substitute_steps("x**2 - 3*x", "x", "a + 1", &value, &steps, &error);
+        const std::string trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find("\"rule\":\"subtract\"") == std::string::npos,
+            "reordering a sum is not a subtract step: " + trace
+        );
+        math_sdk_free_string(value);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+
+        math_sdk_series_steps("exp(x)", "x", "2", 3, &value, &steps, &error);
+        const std::string series = value == nullptr ? "" : value;
+        const std::string series_trace = steps == nullptr ? "" : steps;
+        check(
+            series == "exp(2) + exp(2)*(x - 2) + (1/2)*exp(2)*(x - 2)**2 + O((x - 2)**3)",
+            "series around 2 reads in powers of (x - 2): " + series
+        );
+        check(
+            series_trace.find(
+                "\"before\":\"exp(2) + exp(2)*(x - 2) + (1/2)*exp(2)*(x - 2)**2\",\"after\":\""
+                + series + "\""
+            ) != std::string::npos,
+            "series terms are written the same way in the trace and the result: " + series_trace
+        );
+        math_sdk_free_string(value);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+    }
+    expect_trace("solve keeps the typed order", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("2*(x+1) = 3*x - 4", "x", r, s, e);
+    }, "[\"6\"]", {"expand", "subtract_both_sides"});
+    {
+        char *roots = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_solve_steps("2*(x+1) = 3*x - 4", "x", &roots, &steps, &error);
+        const std::string trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find("\"before\":\"2*(x + 1) = 3*x - 4\"") != std::string::npos,
+            "expand shows the equation in school order: " + trace
+        );
+        math_sdk_free_string(roots);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+    }
+
+    expect_integral("1/(1 + x^2)", "x", nullptr, nullptr, "atan(x) + C");
+    expect_integral("3/(x^2 + 1)", "x", nullptr, nullptr, "3*atan(x) + C");
+    expect_integral("1/(x^2 + 4)", "x", nullptr, nullptr, "(1/2)*atan((1/2)*x) + C");
+    expect_integral_error("1/(1 - x^2)", "x", nullptr, nullptr, MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_trace("integral arctangent", [](char **r, char **s, char **e) {
+        return math_sdk_integral_steps("1/(1 + x^2)", "x", nullptr, nullptr, r, s, e);
+    }, "atan(x) + C", {"inverse_trig_rule", "add_constant"});
+
+    expect_result("sqrt(72)", "6*sqrt(2)");
+    expect_result("sqrt(-8)", "2*I*sqrt(2)");
+    expect_result("sqrt(16)", "4");
+    expect_solve_contains("x^2 - 2*x - 7 = 0", "x", {"\"1 - 2*sqrt(2)\"", "\"1 + 2*sqrt(2)\""});
+    expect_trace("simplify a square root", [](char **r, char **s, char **e) {
+        return math_sdk_evaluate_steps("sqrt(72)", r, s, e);
+    }, "6*sqrt(2)", {"factor_radicand", "extract_square_factor"});
+    {
+        char *value = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_evaluate_steps("sqrt(72)", &value, &steps, &error);
+        const std::string trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find("\"after\":\"sqrt(36*2)\"") != std::string::npos
+                && trace.find("\"after\":\"6*sqrt(2)\"") != std::string::npos,
+            "72 is split into 36*2: " + trace
+        );
+        math_sdk_free_string(value);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+    }
+
+    expect_trace("quadratic without real roots", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("x^2 + 2*x + 5 = 0", "x", r, s, e);
+    }, "[\"-1 + 2*I\",\"-1 - 2*I\"]",
+        {"identify_coefficients", "discriminant", "no_real_roots", "quadratic_formula"});
+    expect_trace("pure quadratic without real roots", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("x^2 + 1 = 0", "x", r, s, e);
+    }, "[\"-I\",\"I\"]", {"subtract_both_sides", "no_real_roots", "square_root_both_sides"});
+    {
+        char *roots = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_solve_steps("x^2 + 2*x + 5 = 0", "x", &roots, &steps, &error);
+        const std::string trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find("\"before\":\"sqrt(-16)\",\"after\":\"4*I\"") != std::string::npos,
+            "no_real_roots shows the square root of the discriminant: " + trace
+        );
+        math_sdk_free_string(roots);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+
+        math_sdk_solve_steps("x^2 - 5*x + 6 = 0", "x", &roots, &steps, &error);
+        const std::string real = steps == nullptr ? "" : steps;
+        check(real.find("no_real_roots") == std::string::npos, "real roots have no no_real_roots step");
+        math_sdk_free_string(roots);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+    }
+
+    expect_trace("solve verifies its solution", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("2*x + 3 = 11", "x", r, s, e);
+    }, "[\"4\"]", {"subtract_both_sides", "divide_both_sides", "verify_solution"});
+    {
+        char *roots = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_solve_steps("2*x + 3 = 11", "x", &roots, &steps, &error);
+        std::string trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find("{\"before\":\"2*4 + 3 = 11\",\"after\":\"11 = 11\",\"rule\":\"verify_solution\"}")
+                != std::string::npos,
+            "the root is substituted back into the equation: " + trace
+        );
+        math_sdk_free_string(roots);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+
+        math_sdk_solve_steps("x^2 - 5*x + 6 = 0", "x", &roots, &steps, &error);
+        trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find("{\"before\":\"2**2 - 5*2 + 6 = 0\",\"after\":\"0 = 0\",\"rule\":\"verify_solution\"}")
+                    != std::string::npos
+                && trace.find("{\"before\":\"3**2 - 5*3 + 6 = 0\",\"after\":\"0 = 0\",\"rule\":\"verify_solution\"}")
+                    != std::string::npos,
+            "every root is verified: " + trace
+        );
+        math_sdk_free_string(roots);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+
+        math_sdk_solve_steps("x^2 - 2*x - 7 = 0", "x", &roots, &steps, &error);
+        trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find("\"after\":\"x = 1 - 2*sqrt(2), x = 1 + 2*sqrt(2)\",\"rule\":\"quadratic_formula\"")
+                != std::string::npos,
+            "the quadratic formula ends on simplified roots: " + trace
+        );
+        math_sdk_free_string(roots);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+
+        math_sdk_solve_steps("x = 5", "x", &roots, &steps, &error);
+        trace = steps == nullptr ? "" : steps;
+        check(
+            trace == "[{\"before\":\"x = 5\",\"after\":\"x = 5\",\"rule\":\"identity\"}]",
+            "an equation that is already solved is not verified: " + trace
+        );
+        math_sdk_free_string(roots);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+
+        math_sdk_solve_steps("x^2 + 1 = 0", "x", &roots, &steps, &error);
+        trace = steps == nullptr ? "" : steps;
+        check(trace.find("verify_solution") == std::string::npos, "complex roots are not verified: " + trace);
+        math_sdk_free_string(roots);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+    }
+
+    expect_trace("rational equation names its domain", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("1/x + 2 = 5", "x", r, s, e);
+    }, "[\"1/3\"]", {"domain_restriction", "move_terms", "clear_denominators", "verify_solution"});
+    expect_trace("radical roots keep their detailed trace", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("1/(x^2 - 1) = 1", "x", r, s, e);
+    }, "[\"sqrt(2)\",\"-sqrt(2)\"]", {"clear_denominators", "quadratic_formula", "verify_solution"});
+    expect_trace("domain before discarding a root", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("(x^2 - 1)/(x - 1) = 0", "x", r, s, e);
+    }, "[\"-1\"]", {"domain_restriction", "clear_denominators", "discard_roots", "verify_solution"});
+    {
+        char *roots = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_solve_steps("1/x + 2 = 5", "x", &roots, &steps, &error);
+        std::string trace = steps == nullptr ? "" : steps;
+        check(
+            trace.rfind("[{\"before\":\"2 + x**(-1) = 5\",\"after\":\"x != 0\",\"rule\":\"domain_restriction\"}", 0)
+                == 0,
+            "the domain comes first: " + trace
+        );
+        math_sdk_free_string(roots);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+
+        math_sdk_solve_steps("1/(x^2 - 1) = 1", "x", &roots, &steps, &error);
+        trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find("\"after\":\"x != -1, x != 1\",\"rule\":\"domain_restriction\"") != std::string::npos,
+            "every excluded value is listed in order: " + trace
+        );
+        math_sdk_free_string(roots);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+
+        math_sdk_solve_steps("1/(x^2 + 1) = 1", "x", &roots, &steps, &error);
+        trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find("domain_restriction") == std::string::npos,
+            "a denominator without real roots restricts nothing: " + trace
+        );
+        math_sdk_free_string(roots);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+
+        math_sdk_solve_steps("2*x + 3 = 11", "x", &roots, &steps, &error);
+        trace = steps == nullptr ? "" : steps;
+        check(trace.find("domain_restriction") == std::string::npos, "polynomials have no domain step: " + trace);
+        math_sdk_free_string(roots);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+    }
+
+    expect_limit("1/x", "x", "oo", 0, "0");
+    expect_limit("(3*x**2 + 1)/(x**2 - 5)", "x", "oo", 0, "3");
+    expect_limit("(2*x + 1)/(x**2 + 1)", "x", "oo", 0, "0");
+    expect_limit("x**3/(x + 1)", "x", "oo", 0, "oo");
+    expect_limit("x**3/(x + 1)", "x", "-oo", 0, "oo");
+    expect_limit("(1 - 2*x**3)/(x**3 + x)", "x", "-oo", 0, "-2");
+    expect_limit_correct_or_unsupported("(1 + 1/x)**x", "oo", "E");
+    expect_limit_correct_or_unsupported("(1 + 2/x)**x", "oo", "exp(2)");
+    expect_limit_correct_or_unsupported("(1 + 1/x)**(2*x)", "oo", "exp(2)");
+    expect_limit_correct_or_unsupported("sqrt(x**2 + x) - x", "oo", "1/2");
+    expect_limit_correct_or_unsupported("x**(1/x)", "oo", "1");
+    expect_limit_correct_or_unsupported("atan(x)", "oo", "(1/2)*pi");
+    expect_limit_correct_or_unsupported("sqrt(x**2 + x) - x", "2", "-2 + sqrt(6)");
+    expect_limit_correct_or_unsupported("atan(1/x)", "0", "(1/2)*pi", 1);
+    expect_limit_correct_or_unsupported("atan(1/x)", "0", "(-1/2)*pi", -1);
+    expect_limit_correct_or_unsupported("sin(a*x)/x", "0", "a");
+    expect_trace("limit at infinity divides by the highest power", [](char **r, char **s, char **e) {
+        return math_sdk_limit_steps("(3*x**2 + 1)/(x**2 - 5)", "x", "oo", 0, r, s, e);
+    }, "3", {"divide_by_highest_power", "vanishing_terms"});
+
+    {
+        const auto contains = [](const std::string &label, const StepsCall &call, const std::string &fragment) {
+            char *result = nullptr;
+            char *steps = nullptr;
+            char *error = nullptr;
+            call(&result, &steps, &error);
+            const std::string trace = steps == nullptr ? "" : steps;
+            check(trace.find(fragment) != std::string::npos, label + " has " + fragment + ": " + trace);
+            math_sdk_free_string(result);
+            math_sdk_free_string(steps);
+            math_sdk_free_string(error);
+        };
+        contains("product rule parts", [](char **r, char **s, char **e) {
+            return math_sdk_derivative_steps("x**2*sin(x)", "x", 1, r, s, e);
+        }, "\"rule\":\"product_rule\",\"parts\":[0,1]}");
+        contains("derivative sum parts", [](char **r, char **s, char **e) {
+            return math_sdk_derivative_steps("3*x**2 + sin(2*x)", "x", 1, r, s, e);
+        }, "\"rule\":\"sum_rule\",\"parts\":[1,3]}");
+        contains("integral sum parts", [](char **r, char **s, char **e) {
+            return math_sdk_integral_steps("3*x**2 + cos(2*x)", "x", nullptr, nullptr, r, s, e);
+        }, "\"rule\":\"sum_rule\",\"parts\":[1,2]}");
+        contains("parts shift when a trace is appended", [](char **r, char **s, char **e) {
+            return math_sdk_ode_solve_separable_steps("3*x**2", "1", "x", "y", r, s, e);
+        }, "\"rule\":\"constant_multiple\",\"parts\":[2]}");
+        contains("integration by parts parts", [](char **r, char **s, char **e) {
+            return math_sdk_integral_steps("x*exp(x)", "x", nullptr, nullptr, r, s, e);
+        }, "\"rule\":\"integration_by_parts\",\"parts\":[0,1]}");
+        contains("quadratic coefficients data", [](char **r, char **s, char **e) {
+            return math_sdk_solve_steps("x^2 - 5*x + 6 = 0", "x", r, s, e);
+        }, "\"rule\":\"identify_coefficients\",\"data\":{\"a\":\"1\",\"b\":\"-5\",\"c\":\"6\"}}");
+        contains("discriminant data", [](char **r, char **s, char **e) {
+            return math_sdk_solve_steps("x^2 - 5*x + 6 = 0", "x", r, s, e);
+        }, "\"rule\":\"discriminant\",\"data\":{\"value\":\"1\",\"sign\":\"positive\"}}");
+        contains("negative discriminant data", [](char **r, char **s, char **e) {
+            return math_sdk_solve_steps("x^2 + 2*x + 5 = 0", "x", r, s, e);
+        }, "\"data\":{\"value\":\"-16\",\"sign\":\"negative\"}");
+        contains("column addition data", [](char **r, char **s, char **e) {
+            return math_sdk_evaluate_steps("478 + 356", r, s, e);
+        }, "\"rule\":\"add\",\"data\":{\"columns\":["
+           "{\"top\":8,\"bottom\":6,\"write\":4,\"carry\":1},"
+           "{\"top\":7,\"bottom\":5,\"write\":3,\"carry\":1},"
+           "{\"top\":4,\"bottom\":3,\"write\":8,\"carry\":0}]}}");
+        contains("column addition with a shorter number", [](char **r, char **s, char **e) {
+            return math_sdk_evaluate_steps("99 + 1", r, s, e);
+        }, "\"columns\":[{\"top\":9,\"bottom\":1,\"write\":0,\"carry\":1},"
+           "{\"top\":9,\"bottom\":null,\"write\":0,\"carry\":1}]");
+        contains("column subtraction data", [](char **r, char **s, char **e) {
+            return math_sdk_evaluate_steps("834 - 478", r, s, e);
+        }, "\"rule\":\"subtract\",\"data\":{\"columns\":["
+           "{\"top\":4,\"bottom\":8,\"write\":6,\"borrow\":1},"
+           "{\"top\":3,\"bottom\":7,\"write\":5,\"borrow\":1},"
+           "{\"top\":8,\"bottom\":4,\"write\":3,\"borrow\":0}]}}");
+        char *value = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_evaluate_steps("3 - 8", &value, &steps, &error);
+        const std::string negative = steps == nullptr ? "" : steps;
+        check(negative.find("columns") == std::string::npos, "a negative difference has no columns: " + negative);
+        math_sdk_free_string(value);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+    }
+
+    {
+        char *roots = nullptr;
+        char *error = nullptr;
+        math_sdk_solve("x^3 = 2", "x", &roots, &error);
+        const std::string cube = roots == nullptr ? "" : roots;
+        check(cube.rfind("[\"2**(1/3)\",", 0) == 0, "x^3 = 2 lists the real cube root first: " + cube);
+        math_sdk_free_string(roots);
+        math_sdk_free_string(error);
+
+        math_sdk_solve("x^3 + 2 = 0", "x", &roots, &error);
+        const std::string negative = roots == nullptr ? "" : roots;
+        check(negative.rfind("[\"-2**(1/3)\",", 0) == 0, "x^3 = -2 has the real root -2**(1/3): " + negative);
+        math_sdk_free_string(roots);
+        math_sdk_free_string(error);
+
+        math_sdk_solve("x^4 = 2", "x", &roots, &error);
+        const std::string fourth = roots == nullptr ? "" : roots;
+        check(
+            fourth.rfind("[\"2**(1/4)\",\"-2**(1/4)\",", 0) == 0,
+            "x^4 = 2 lists both real roots first: " + fourth
+        );
+        math_sdk_free_string(roots);
+        math_sdk_free_string(error);
+    }
+    expect_trace("pure power equation takes the n-th root", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("x^3 - 2 = 0", "x", r, s, e);
+    }, "[\"2**(1/3)\",\"1/2*I*2**(1/3)*sqrt(3) + (-1/2)*2**(1/3)\",\"-1/2*I*2**(1/3)*sqrt(3) + (-1/2)*2**(1/3)\"]",
+        {"add_both_sides", "nth_root_both_sides", "verify_solution"});
+
+    expect_antiderivative("1/(2*x + 1)", "(1/2)*log(2*x + 1)");
+    expect_antiderivative("1/(3 - x)", "-log(3 - x)");
+    expect_antiderivative("tan(x)", "-log(cos(x))");
+    expect_antiderivative("tan(2*x)", "(-1/2)*log(cos(2*x))");
+    expect_antiderivative("2*x*cos(x**2)", "sin(x**2)");
+    expect_antiderivative("x*exp(x**2)", "(1/2)*exp(x**2)");
+    expect_antiderivative("2*x/(x**2 + 1)", "log(x**2 + 1)");
+    expect_antiderivative("x*(x**2 + 1)**3", "(1/8)*(x**2 + 1)**4");
+    expect_antiderivative("cos(x)*sin(x)**2", "(1/3)*sin(x)**3");
+    expect_antiderivative("1/(x*log(x))", "log(log(x))");
+    expect_antiderivative("x*exp(x)", "x*exp(x) - exp(x)");
+    expect_antiderivative("x*sin(x)", "sin(x) - x*cos(x)");
+    expect_antiderivative("x**2*exp(x)", "x**2*exp(x) - 2*x*exp(x) + 2*exp(x)");
+    expect_antiderivative("x*log(x)", "(1/2)*x**2*log(x) - (1/4)*x**2");
+    expect_antiderivative("log(x)", "x*log(x) - x");
+    expect_antiderivative("sin(x)**2", "(1/2)*x - (1/4)*sin(2*x)");
+    expect_antiderivative("cos(3*x)**2", "(1/2)*x + (1/12)*sin(6*x)");
+    expect_trace("integral by substitution", [](char **r, char **s, char **e) {
+        return math_sdk_integral_steps("2*x*cos(x**2)", "x", nullptr, nullptr, r, s, e);
+    }, "sin(x**2) + C", {"u_substitution", "add_constant"});
+    expect_trace("integral by parts", [](char **r, char **s, char **e) {
+        return math_sdk_integral_steps("x*exp(x)", "x", nullptr, nullptr, r, s, e);
+    }, "x*exp(x) - exp(x) + C", {"integration_by_parts", "add_constant"});
+
+    expect_result("(-8)^(1/3)", "-2");
+    expect_result("((-8)^(1/(3)))", "-2");
+    expect_result("(-2)^(1/3)", "-2**(1/3)");
+    expect_result("(-8)^(2/3)", "4");
+    expect_result("(-32)^(-1/5)", "-1/2");
+    expect_result("sqrt(-4)", "2*I");
+    expect_numeric("(-8)^(1/3)", -2.0);
+    expect_result("(log(8)/log(2))", "3");
+    expect_result("log(100)/log(10)", "2");
+    expect_result("log(8)/log(4)", "3/2");
+    expect_result("log(8)", "3*log(2)");
+    expect_result("log(6)", "log(6)");
+    expect_trace("logarithm of a power", [](char **r, char **s, char **e) {
+        return math_sdk_evaluate_steps("(log(8)/log(2))", r, s, e);
+    }, "3", {"log_of_power", "divide"});
+
+    expect_equivalent("2*(x + 1)", "2*x + 2", "{\"equivalent\":true,\"differ_at\":[]}");
+    expect_equivalent("(x^2 - 1)/(x - 1)", "x + 1", "{\"equivalent\":true,\"differ_at\":[\"1\"]}");
+    expect_equivalent("1/x + 1/(x - 2)", "(2*x - 2)/(x*(x - 2))", "{\"equivalent\":true,\"differ_at\":[]}");
+    expect_equivalent("1/(x^2 - 1)", "1", "{\"equivalent\":false,\"differ_at\":[\"-1\",\"1\"]}");
+    expect_equivalent("x/(x^2 + 1)", "x/(1 + x^2)", "{\"equivalent\":true,\"differ_at\":[]}");
+    expect_equivalent("(x + 1)^2", "x^2 + 1", "{\"equivalent\":false,\"differ_at\":[]}");
+    expect_equivalent("x + 1", "x - 1", "{\"equivalent\":false,\"differ_at\":[]}");
+    expect_equivalent("sqrt(8)", "2*sqrt(2)", "{\"equivalent\":true,\"differ_at\":[]}");
+    expect_equivalent("1/2", "0.5", "{\"equivalent\":true,\"differ_at\":[]}");
+    expect_equivalent("x + y", "y + x", "{\"equivalent\":true,\"differ_at\":[]}");
+    expect_equivalent("1/sin(x)", "1/sin(x)", "{\"equivalent\":true,\"differ_at\":[]}");
+    expect_equivalent("sin(x)", "cos(x)", "{\"equivalent\":false,\"differ_at\":[]}");
+    expect_equivalent_error("sin(x)^2 + cos(x)^2", "1", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_equivalent_error("1/sin(x)", "1", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_equivalent_error("x", "x", "2", MATHSDK_STATUS_INVALID_ARGUMENT);
+    expect_equivalent_error("", "x", "x", MATHSDK_STATUS_INVALID_ARGUMENT);
+    expect_equivalent_error("x +", "x", "x", MATHSDK_STATUS_PARSE_ERROR);
+
     expect_trace_error("derivative bad variable", [](char **r, char **s, char **e) {
         return math_sdk_derivative_steps("x", "2", 1, r, s, e);
     }, MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_trace_error("integral no rule", [](char **r, char **s, char **e) {
-        return math_sdk_integral_steps("tan(x)", "x", nullptr, nullptr, r, s, e);
+        return math_sdk_integral_steps("exp(x**2)", "x", nullptr, nullptr, r, s, e);
     }, MATHSDK_STATUS_NOT_IMPLEMENTED);
     expect_trace_error("solve non-polynomial", [](char **r, char **s, char **e) {
         return math_sdk_solve_steps("sqrt(x) = 3", "x", r, s, e);

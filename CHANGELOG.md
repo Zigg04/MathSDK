@@ -4,6 +4,72 @@ All notable changes to MathSDK are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `math_sdk_equivalent`: compares two expressions in a variable and writes
+  `{"equivalent": bool, "differ_at": [...]}`. `equivalent` means they take
+  the same value wherever both are defined; `differ_at` lists the values
+  where only one is defined, so `(x**2 - 1)/(x - 1)` against `x + 1` is
+  equivalent but differs at `1`. Equivalence is proved symbolically and a
+  difference is confirmed numerically, so an identity SymEngine cannot apply
+  (`sin(x)**2 + cos(x)**2` against `1`) is `MATHSDK_STATUS_NOT_IMPLEMENTED`,
+  never a wrong "different". Only denominators restrict the domain.
+- `docs/SYNTAX.md`: the syntax of expressions, results and step strings, and
+  the parser's pitfalls (`x(x+1)` is a function call, unknown names such as
+  `sen(x)` are accepted as undefined functions).
+- `math_sdk_solve_steps` checks each real root at the end of the trace
+  with a `verify_solution` step: it substitutes the root into the equation
+  and shows both sides agree (`2*4 + 3 = 11` → `11 = 11`). Complex roots
+  are not checked, and an equation that is already solved (`x = 5`) keeps
+  its single `identity` step.
+- `math_sdk_solve_steps` starts an equation with `x` in a denominator with a
+  `domain_restriction` step listing the values that make a denominator zero,
+  in increasing order (`x/(x - 2) = 3` → `x != 2`). Steps can now contain
+  `lhs != rhs`.
+
+### Changed
+
+- Results and steps write polynomials the way they are written by hand:
+  highest power first, constant last. `12*x + 3*x - 4` evaluates to
+  `15*x - 4` instead of `-4 + 15*x`, and `math_sdk_integral` of `2*x + 3`
+  is `x**2 + 3*x + C` instead of `3*x + x**2 + C`. Sums that are not
+  polynomials keep SymEngine's order, e.g. `1 - 2*sqrt(2)` or
+  `2*x*sin(x) + x**2*cos(x)`.
+- Square roots of integers come out with their square factors taken out:
+  `sqrt(72)` is `6*sqrt(2)`, and the roots of `x**2 - 2*x - 7 = 0` are
+  `1 - 2*sqrt(2)` and `1 + 2*sqrt(2)` instead of `1 + (-1/2)*sqrt(32)`.
+  `math_sdk_evaluate_steps` shows it in two steps: `factor_radicand`
+  (`sqrt(72)` → `sqrt(36*2)`) and `extract_square_factor` (→ `6*sqrt(2)`).
+- `math_sdk_solve_steps` adds a `no_real_roots` step, such as `sqrt(-16)` →
+  `4*I`, when the discriminant or the value of `x**2` is negative, so a
+  client can say the equation has no real solution. The result still lists
+  the complex roots.
+- `math_sdk_series` writes the expansion in increasing powers of `x - a`,
+  the same way its trace does:
+  `exp(2) + exp(2)*(x - 2) + (1/2)*exp(2)*(x - 2)**2 + O((x - 2)**3)`.
+
+### Fixed
+
+- `math_sdk_integral` integrates `1/(a + b*x**2)` with `a, b > 0` as an
+  arctangent (`inverse_trig_rule`): `1/(1 + x**2)` → `atan(x) + C`. 0.2.0
+  listed `1/(1+x^2)` as covered, but it returned
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- `math_sdk_evaluate_steps` and `math_sdk_substitute_steps` no longer report
+  a step that only reorders a subtraction, such as `15*x - 4` → `-4 + 15*x`
+  labelled `subtract`.
+- `math_sdk_series` around a point other than `0` wrote its `O` term without
+  parentheses: `O(-2 + x**3)` instead of `O((x - 2)**3)`.
+- `math_sdk_solve_steps` fell back to a single `solve` step when its own
+  roots and SymEngine's differed only in how a square root was written,
+  such as `(1/2)*sqrt(8)` and `sqrt(2)` for `1/(x**2 - 1) = 1`.
+- The `quadratic_formula` step ends on simplified roots: `x = 1 - 2*sqrt(2)`
+  instead of `x = (1/2)*(2 - 4*sqrt(2))`.
+- A build directory kept reporting the previous version after
+  `flutter_package/pubspec.yaml` was bumped, until CMake was configured
+  again by hand. Changing the pubspec now reconfigures the build.
+
+## [0.3.2] - 2026-11-01
+
 ### Changed
 
 - Step traces follow the method taught in school:
@@ -21,22 +87,17 @@ All notable changes to MathSDK are documented in this file.
   - `math_sdk_solve_steps` writes an equation with `x` in a denominator over
     a common denominator before clearing it, and solves the resulting
     linear equation with both-sides steps.
+
+## [0.3.1] - 2026-10-19
+
+### Changed
+
 - `math_sdk_solve_steps` solves linear equations, and quadratics without a
   linear term, by applying one operation to both sides at a time, and
   writes polynomials with the highest power first. Both-sides steps carry an
   `operand` field.
 
-### Fixed
-
-- `math_sdk_solve` no longer returns roots that make a denominator zero.
-- `math_sdk_series` no longer includes the term of the same degree as its
-  `O` term.
-
-### Changed
-
-- `math_sdk_solve` factors out rational roots of cubic and higher
-  polynomials before falling back to SymEngine, so such roots come back
-  exact (`1`, `2`, `3`) instead of as nested radicals.
+## [0.3.0] - 2026-10-18
 
 ### Added
 
@@ -50,10 +111,41 @@ All notable changes to MathSDK are documented in this file.
   step variants share one implementation, so they cannot drift apart. A
   detailed trace that does not apply falls back to a single step; a
   successful computation never fails because of its explanation.
-- `math_sdk_evaluate_steps`: reduction trace for anything
-  `math_sdk_evaluate` accepts, as a JSON array of `{before, after, rule}`
-  steps. Each subexpression is reduced by SymEngine, so the trace always
-  ends on `math_sdk_evaluate`'s own result.
+
+### Changed
+
+- `math_sdk_evaluate_steps` traces anything `math_sdk_evaluate` accepts,
+  not only arithmetic. Each subexpression is reduced by SymEngine, so the
+  trace always ends on `math_sdk_evaluate`'s own result.
+- `math_sdk_solve` factors out rational roots of cubic and higher
+  polynomials before falling back to SymEngine, so such roots come back
+  exact (`1`, `2`, `3`) instead of as nested radicals.
+
+### Fixed
+
+- `math_sdk_solve` no longer returns roots that make a denominator zero.
+- `math_sdk_series` no longer includes the term of the same degree as its
+  `O` term.
+
+## [0.2.1] - 2026-09-27
+
+### Fixed
+
+- `math_sdk_solve` returned `"[]"` (no solution) for equations it cannot
+  solve, e.g. `sqrt(x) = 3` or `exp(x) = 1`, and dropped roots of products
+  such as `x*sqrt(x - 1) = 0`: SymEngine converts non-polynomial terms into
+  constant coefficients. Equations whose numerator or denominator is not a
+  polynomial in the variable now return `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+
+## [0.2.0] - 2026-09-18
+
+### Added
+
+- `math_sdk_evaluate_steps`: reduction trace for the same arithmetic subset
+  `math_sdk_evaluate` covers, as a JSON array of `{before, after, rule}`
+  steps. Cross-checked against `math_sdk_evaluate`'s own result before
+  returning; disagreement is `MATHSDK_STATUS_INTERNAL_ERROR`, never a
+  silently wrong trace.
 - `math_sdk_substitute`: substitutes a symbol with a value (numeric or
   symbolic) in an expression, then canonicalizes.
 - `math_sdk_evaluate_numeric`: evaluates an expression to a `double`. No
@@ -115,11 +207,6 @@ All notable changes to MathSDK are documented in this file.
   sources that need the header before it existed. Fixed by forcing
   `WITH_SYMENGINE_RCP=ON` in every build configuration, which avoids Teuchos
   entirely.
-- `math_sdk_solve` returned `"[]"` (no solution) for equations it cannot
-  solve, e.g. `sqrt(x) = 3` or `exp(x) = 1`, and dropped roots of products
-  such as `x*sqrt(x - 1) = 0`: SymEngine converts non-polynomial terms into
-  constant coefficients. Equations whose numerator or denominator is not a
-  polynomial in the variable now return `MATHSDK_STATUS_NOT_IMPLEMENTED`.
 
 ### Known limitations
 

@@ -68,6 +68,7 @@ MATHSDK_API MathSdkStatus math_sdk_evaluate(
  * `rule` is a stable snake_case identifier such as `power_rule`,
  * `quotient_rule`, `discriminant` or `cofactor_expansion`. `before` and
  * `after` use MathSDK's expression syntax, extended with `lhs = rhs`,
+ * `lhs != rhs` (a value the variable cannot take),
  * comma-separated lists, `Derivative(f, x)`, `Integral(f, x)`,
  * `Integral(f, x, a, b)`, `Limit(f, x, a)`, `Matrix([[a, b], [c, d]])`,
  * `det(M)`, `adj(M)`, `transpose(M)` and `EmptySet`.
@@ -247,6 +248,25 @@ MATHSDK_API MathSdkStatus math_sdk_ode_solve_separable_steps(
     const char *y_variable,
     char **out_result,
     char **out_steps,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
+/*
+ * Writes `{"equivalent": true|false, "differ_at": [...]}`. `equivalent`
+ * means both expressions take the same value wherever both are defined;
+ * `differ_at` lists the values of `variable` where only one of them is
+ * defined, e.g. `["1"]` for `(x**2 - 1)/(x - 1)` against `x + 1`.
+ *
+ * Warning: only denominators restrict the domain; square roots and
+ * logarithms are not compared. A comparison this function cannot decide,
+ * such as `sin(x)**2 + cos(x)**2` against `1`, is
+ * MATHSDK_STATUS_NOT_IMPLEMENTED, never a wrong answer.
+ */
+MATHSDK_API MathSdkStatus math_sdk_equivalent(
+    const char *expression_a,
+    const char *expression_b,
+    const char *variable,
+    char **out_result,
     char **out_error
 ) MATHSDK_NOEXCEPT;
 

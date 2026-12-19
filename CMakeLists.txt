@@ -3,6 +3,9 @@ cmake_minimum_required(VERSION 3.22)
 # flutter_package/pubspec.yaml is the single source of truth for the version.
 # It is what pub.dev publishes, what names the release tag the prebuilt
 # Android libraries are attached to, and what math_sdk_version() reports.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/flutter_package/pubspec.yaml"
+)
 file(
   STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/flutter_package/pubspec.yaml"
   MATHSDK_VERSION_LINE

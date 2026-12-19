@@ -39,6 +39,12 @@ inverse[(row: 0, column: 0)];                             // '-2'
 final (result, steps) = sdk.evaluateWithSteps('2 + 3 * 4');
 steps.first.rule;                                         // 'multiply'
 
+sdk.equivalence(
+  expressionA: '(x^2 - 1)/(x - 1)',
+  expressionB: 'x + 1',
+  variable: 'x',
+);                                    // equivalent: true, differAt: ['1']
+
 final (derivative, rules) = sdk.derivativeWithSteps(
   expression: '3*x^2 + sin(2*x)',
   variable: 'x',
@@ -112,8 +118,8 @@ synchronous method is faster — spawning an isolate costs more than the math.
 
 Every function documents its exact coverage and ceiling in
 `native/include/mathsdk/math_sdk.h` in the MathSDK repository — for example,
-`integral` covers a table of rules (power rule, exp/log, sin/cos, linearity,
-linear-argument substitution) verified by differentiating the result back,
+`integral` covers a table of rules (power rule, exp/log, sin/cos, arctangent,
+linearity, linear-argument substitution) verified by differentiating the result back,
 not a general symbolic integrator. Read the header comment for the function
 you're calling before assuming it covers your case; `MATHSDK_STATUS_NOT_IMPLEMENTED`
 means exactly that — outside this version's supported rule set — not a bug.

@@ -211,19 +211,22 @@ bool is_sum(const std::string &text)
     return false;
 }
 
-// Same symbols in a different order, such as `x + 1` and `1 + x`: a
-// rewrite, not a computation worth a step.
+// Same symbols in a different order, such as `x + 1` and `1 + x`, or
+// `x - 1` and `-1 + x`: a rewrite, not a computation worth a step.
 bool reordered(const std::string &before, const std::string &after)
 {
+    const auto layout = [](char c) {
+        return std::isspace(static_cast<unsigned char>(c)) || c == '(' || c == ')' || c == '+';
+    };
     std::string a;
     std::string b;
     for (const auto c : before) {
-        if (!std::isspace(static_cast<unsigned char>(c)) && c != '(' && c != ')') {
+        if (!layout(c)) {
             a += c;
         }
     }
     for (const auto c : after) {
-        if (!std::isspace(static_cast<unsigned char>(c)) && c != '(' && c != ')') {
+        if (!layout(c)) {
             b += c;
         }
     }
@@ -240,7 +243,7 @@ std::string factor(const std::string &text, bool leading)
 
 bool fraction_parts(const std::string &text, Expr &numerator, Expr &denominator)
 {
-    const auto value = SymEngine::parse(text);
+    const auto value = mathsdk::parse(text);
     if (!SymEngine::is_a<SymEngine::Integer>(*value) && !SymEngine::is_a<SymEngine::Rational>(*value)) {
         return false;
     }
@@ -265,13 +268,25 @@ public:
             const auto left = reduce(*node.args[0]);
             const auto right = reduce(*node.args[1]);
             const auto sum = fractions(left, right, true);
-            return sum.empty() ? step("add", left + " + " + factor(right, false)) : sum;
+            if (!sum.empty()) {
+                return sum;
+            }
+            const auto before = trace_.size();
+            const auto result = step("add", left + " + " + factor(right, false));
+            columns(left, right, true, before);
+            return result;
         }
         case Kind::Subtract: {
             const auto left = reduce(*node.args[0]);
             const auto right = reduce(*node.args[1]);
             const auto difference = fractions(left, right, false);
-            return difference.empty() ? step("subtract", left + " - " + factor(right, false)) : difference;
+            if (!difference.empty()) {
+                return difference;
+            }
+            const auto before = trace_.size();
+            const auto result = step("subtract", left + " - " + factor(right, false));
+            columns(left, right, false, before);
+            return result;
         }
         case Kind::Multiply: {
             const auto left = reduce(*node.args[0]);
@@ -290,10 +305,25 @@ public:
         }
         case Kind::Call: {
             std::string call = node.text + "(";
+            std::string last;
             for (std::size_t i = 0; i < node.args.size(); ++i) {
-                call += (i == 0 ? "" : ", ") + reduce(*node.args[i]);
+                last = reduce(*node.args[i]);
+                call += (i == 0 ? "" : ", ") + last;
             }
             call += ")";
+            if (node.text == "sqrt" && node.args.size() == 1) {
+                const auto extracted = extract_square_factor(call, last);
+                if (!extracted.empty()) {
+                    return extracted;
+                }
+            }
+            long long base = 0;
+            int exponent = 0;
+            if (node.text == "log" && node.args.size() == 1 && perfect_power(parse(last), base, exponent)) {
+                const auto after = canonical(call);
+                trace_.add("log_of_power", call, after, true);
+                return after;
+            }
             return step(node.text == "sqrt" ? "square_root" : "evaluate_function", call);
         }
         }
@@ -335,6 +365,60 @@ private:
         trace_.add(adding ? "add_numerators" : "subtract_numerators", over_common, combined, true);
         const auto after = canonical(combined);
         trace_.add("simplify_fraction", combined, after);
+        return after;
+    }
+
+    void columns(const std::string &top, const std::string &bottom, bool adding, std::size_t before)
+    {
+        const auto digits = [](const std::string &text) {
+            return !text.empty() && std::all_of(text.begin(), text.end(), [](char c) {
+                return std::isdigit(static_cast<unsigned char>(c)) != 0;
+            });
+        };
+        if (trace_.size() == before || !digits(top) || !digits(bottom)
+            || (!adding && (top.size() < bottom.size() || (top.size() == bottom.size() && top < bottom)))) {
+            return;
+        }
+        const auto digit_at = [](const std::string &number, std::size_t place) -> int {
+            return place < number.size() ? number[number.size() - 1 - place] - '0' : -1;
+        };
+        boost::json::array result;
+        int carry = 0;
+        for (std::size_t place = 0; place < std::max(top.size(), bottom.size()); ++place) {
+            const auto upper = digit_at(top, place);
+            const auto lower = digit_at(bottom, place);
+            boost::json::object column{
+                {"top", upper < 0 ? boost::json::value(nullptr) : boost::json::value(upper)},
+                {"bottom", lower < 0 ? boost::json::value(nullptr) : boost::json::value(lower)},
+            };
+            const auto value = adding ? std::max(upper, 0) + std::max(lower, 0) + carry
+                                      : std::max(upper, 0) - std::max(lower, 0) - carry;
+            if (adding) {
+                carry = value / 10;
+                column["write"] = value % 10;
+                column["carry"] = carry;
+            } else {
+                carry = value < 0 ? 1 : 0;
+                column["write"] = value + 10 * carry;
+                column["borrow"] = carry;
+            }
+            result.push_back(std::move(column));
+        }
+        trace_.set_data(trace_.size() - 1, {{"columns", std::move(result)}});
+    }
+
+    std::string extract_square_factor(const std::string &call, const std::string &radicand)
+    {
+        long long outside = 1;
+        long long inside = 1;
+        if (!split_square(mathsdk::parse(radicand), outside, inside) || inside == 1) {
+            return {};
+        }
+        const auto factored = "sqrt(" + std::to_string(outside * outside) + "*"
+            + std::to_string(inside) + ")";
+        trace_.add("factor_radicand", call, factored, true);
+        const auto after = canonical(factored);
+        trace_.add("extract_square_factor", factored, after, true);
         return after;
     }
 

@@ -42,17 +42,20 @@ opened through the platform's own dynamic-library APIs (e.g. Dart's
 | `math_sdk_solve` | Single-variable equation solving; finite root sets only. |
 | `math_sdk_solve_linear_system` | Linear systems, guarded against the singular/inconsistent case before solving. |
 | `math_sdk_limit` | Limit of an expression at a point, one- or two-sided, via series expansion. |
-| `math_sdk_integral` | Indefinite or definite integral over a fixed rule table (power rule, exp/log, trig, linearity, linear-argument substitution), verified by differentiating the result back. |
+| `math_sdk_integral` | Indefinite or definite integral over a fixed rule table (power rule, exp/log, trig, arctangent, linearity, linear-argument substitution), verified by differentiating the result back. |
 | `math_sdk_series` | Taylor/Laurent expansion of an expression around a point. |
 | `math_sdk_matrix_op` | Determinant, inverse, transpose, addition, multiplication on dense matrices. |
 | `math_sdk_ode_solve_separable` | Closed-form solution of a separable first-order ODE. |
 | `math_sdk_*_steps` | Every operation above has a step-by-step variant (`substitute`, `derivative`, `solve`, `solve_linear_system`, `limit`, `integral`, `series`, `matrix_op`, `ode_solve_separable`) that returns the same result plus a JSON array of `{before, after, rule}` steps. |
+| `math_sdk_equivalent` | Whether two expressions take the same value where both are defined, and the values where only one of them is defined. |
 | `math_sdk_free_string` | Releases a string returned by any of the above. |
 
 Every function's exact coverage, ceiling, and error behavior is documented as
 a comment directly above its declaration in
 `native/include/mathsdk/math_sdk.h` — read that comment before assuming a
-function covers your case. `CHANGELOG.md` records what each release added and
+function covers your case. [`docs/SYNTAX.md`](docs/SYNTAX.md) describes the
+expressions every function reads and writes, including the step strings and
+the parser's pitfalls. `CHANGELOG.md` records what each release added and
 what it deliberately left out.
 
 ## Design constraints

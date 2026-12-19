@@ -73,6 +73,7 @@ class MathSdkBindings {
   /// `rule` is a stable snake_case identifier such as `power_rule`,
   /// `quotient_rule`, `discriminant` or `cofactor_expansion`. `before` and
   /// `after` use MathSDK's expression syntax, extended with `lhs = rhs`,
+  /// `lhs != rhs` (a value the variable cannot take),
   /// comma-separated lists, `Derivative(f, x)`, `Integral(f, x)`,
   /// `Integral(f, x, a, b)`, `Limit(f, x, a)`, `Matrix([[a, b], [c, d]])`,
   /// `det(M)`, `adj(M)`, `transpose(M)` and `EmptySet`.
@@ -908,6 +909,56 @@ class MathSdkBindings {
               ffi.Pointer<ffi.Pointer<ffi.Char>>,
             )
           >();
+
+  /// Writes `{"equivalent": true|false, "differ_at": [...]}`. `equivalent`
+  /// means both expressions take the same value wherever both are defined;
+  /// `differ_at` lists the values of `variable` where only one of them is
+  /// defined, e.g. `["1"]` for `(x**2 - 1)/(x - 1)` against `x + 1`.
+  ///
+  /// Warning: only denominators restrict the domain; square roots and
+  /// logarithms are not compared. A comparison this function cannot decide,
+  /// such as `sin(x)**2 + cos(x)**2` against `1`, is
+  /// MATHSDK_STATUS_NOT_IMPLEMENTED, never a wrong answer.
+  MathSdkStatus math_sdk_equivalent(
+    ffi.Pointer<ffi.Char> expression_a,
+    ffi.Pointer<ffi.Char> expression_b,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_equivalent(
+        expression_a,
+        expression_b,
+        variable,
+        out_result,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_equivalentPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_equivalent');
+  late final _math_sdk_equivalent = _math_sdk_equivalentPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
 
   void math_sdk_free_string(ffi.Pointer<ffi.Char> value) {
     return _math_sdk_free_string(value);

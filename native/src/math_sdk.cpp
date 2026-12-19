@@ -1,9 +1,12 @@
 #include "mathsdk/math_sdk.h"
 
+#include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -18,9 +21,11 @@
 #include <symengine/constants.h>
 #include <symengine/derivative.h>
 #include <symengine/eval_double.h>
+#include <symengine/infinity.h>
 #include <symengine/matrix.h>
 #include <symengine/mul.h>
 #include <symengine/parser.h>
+#include <symengine/real_double.h>
 #include <symengine/series_generic.h>
 #include <symengine/sets.h>
 #include <symengine/solve.h>
@@ -28,6 +33,7 @@
 #include <symengine/symbol.h>
 #include <symengine/symengine_exception.h>
 #include <symengine/test_visitors.h>
+#include <symengine/visitor.h>
 
 #include "steps.h"
 #include "symbolic_integral.h"
@@ -169,7 +175,7 @@ MathSdkStatus symengine_canonicalize(
 ) noexcept
 {
     try {
-        const auto parsed = SymEngine::parse(expression);
+        const auto parsed = mathsdk::parse(expression);
         if (SymEngine::eq(*parsed, *SymEngine::ComplexInf)) {
             return write_error(
                 MATHSDK_STATUS_DIVISION_BY_ZERO,
@@ -184,7 +190,7 @@ MathSdkStatus symengine_canonicalize(
                 out_error
             );
         }
-        out_canonical = parsed->__str__();
+        out_canonical = mathsdk::str(parsed);
         return MATHSDK_STATUS_OK;
     } catch (SymEngine::SymEngineException &error) {
         return write_error(
@@ -224,7 +230,7 @@ SymEngine::RCP<const SymEngine::Basic> parse_zero_form(const std::string &equati
     const auto rhs_str = eq_pos == std::string::npos
         ? std::string("0")
         : equation.substr(eq_pos + 1);
-    return SymEngine::sub(SymEngine::parse(lhs_str), SymEngine::parse(rhs_str));
+    return SymEngine::sub(mathsdk::parse(lhs_str), mathsdk::parse(rhs_str));
 }
 
 unsigned parse_dimension(const std::string &text)
@@ -254,7 +260,7 @@ SymEngine::DenseMatrix parse_matrix(const std::string &text)
 
     SymEngine::vec_basic values;
     for (const auto &value : split(parts[2], ',')) {
-        values.push_back(SymEngine::parse(value));
+        values.push_back(mathsdk::parse(value));
     }
     if (values.size() != static_cast<std::size_t>(rows) * cols) {
         throw std::invalid_argument("value count does not match rows*cols");
@@ -272,7 +278,7 @@ std::string serialize_matrix(const SymEngine::DenseMatrix &matrix)
             if (i != 0 || j != 0) {
                 result += ",";
             }
-            result += matrix.get(i, j)->__str__();
+            result += mathsdk::str(matrix.get(i, j));
         }
     }
     return result;
@@ -337,8 +343,8 @@ MathSdkStatus compute_substitute(
     }
 
     try {
-        const auto parsed_expr = SymEngine::parse(expression);
-        const auto parsed_var = SymEngine::parse(variable);
+        const auto parsed_expr = mathsdk::parse(expression);
+        const auto parsed_var = mathsdk::parse(variable);
         if (!SymEngine::is_a<SymEngine::Symbol>(*parsed_var)) {
             return write_error(
                 MATHSDK_STATUS_INVALID_ARGUMENT,
@@ -346,7 +352,7 @@ MathSdkStatus compute_substitute(
                 out_error
             );
         }
-        const auto parsed_value = SymEngine::parse(value);
+        const auto parsed_value = mathsdk::parse(value);
 
         const SymEngine::map_basic_basic replacement{{parsed_var, parsed_value}};
         const auto substituted = SymEngine::subs(parsed_expr, replacement);
@@ -358,7 +364,7 @@ MathSdkStatus compute_substitute(
             return write_error(MATHSDK_STATUS_DOMAIN_ERROR, "Expression is undefined", out_error);
         }
 
-        const auto result = substituted->__str__();
+        const auto result = mathsdk::str(substituted);
         explain(trace, "substitute", mathsdk::str(parsed_expr), result, [&](StepTrace &steps) {
             const auto replaced = mathsdk::replace_symbol(
                 mathsdk::str(parsed_expr),
@@ -410,8 +416,8 @@ MathSdkStatus compute_derivative(
     }
 
     try {
-        const auto parsed_expr = SymEngine::parse(expression);
-        const auto parsed_var = SymEngine::parse(variable);
+        const auto parsed_expr = mathsdk::parse(expression);
+        const auto parsed_var = mathsdk::parse(variable);
         if (!SymEngine::is_a<SymEngine::Symbol>(*parsed_var)) {
             return write_error(
                 MATHSDK_STATUS_INVALID_ARGUMENT,
@@ -426,7 +432,7 @@ MathSdkStatus compute_derivative(
             derived = SymEngine::diff(derived, symbol);
         }
 
-        const auto result = derived->__str__();
+        const auto result = mathsdk::str(derived);
         explain(
             trace,
             "differentiate",
@@ -468,7 +474,7 @@ MathSdkStatus compute_solve(
     }
 
     try {
-        const auto parsed_var = SymEngine::parse(variable);
+        const auto parsed_var = mathsdk::parse(variable);
         if (!SymEngine::is_a<SymEngine::Symbol>(*parsed_var)) {
             return write_error(
                 MATHSDK_STATUS_INVALID_ARGUMENT,
@@ -512,8 +518,9 @@ MathSdkStatus compute_solve(
         // nested radicals; factoring them out first returns `1, 2, 3`.
         const auto expanded = SymEngine::expand(numerator);
         std::vector<mathsdk::Expr> factored;
-        if (mathsdk::polynomial_degree(expanded, symbol) >= 3
-            && mathsdk::factor_polynomial_roots(expanded, symbol, factored, nullptr)) {
+        if (mathsdk::binomial_roots(expanded, symbol, factored)
+            || (mathsdk::polynomial_degree(expanded, symbol) >= 3
+                && mathsdk::factor_polynomial_roots(expanded, symbol, factored, nullptr))) {
             roots = factored;
         }
         // A root of the numerator that also zeroes the denominator is not a
@@ -537,7 +544,7 @@ MathSdkStatus compute_solve(
 
         boost::json::array json_roots;
         for (const auto &root : roots) {
-            json_roots.push_back(boost::json::string(root->__str__()));
+            json_roots.push_back(boost::json::string(mathsdk::str(root)));
         }
         return write_result(boost::json::serialize(json_roots), out_result, out_error);
     } catch (SymEngine::SymEngineException &error) {
@@ -575,7 +582,7 @@ MathSdkStatus compute_solve_linear_system(
     try {
         SymEngine::vec_sym symbols;
         for (const auto &name : split(variables, ',')) {
-            const auto parsed_var = SymEngine::parse(name);
+            const auto parsed_var = mathsdk::parse(name);
             if (!SymEngine::is_a<SymEngine::Symbol>(*parsed_var)) {
                 return write_error(
                     MATHSDK_STATUS_INVALID_ARGUMENT,
@@ -617,8 +624,8 @@ MathSdkStatus compute_solve_linear_system(
         boost::json::object result_obj;
         std::string summary;
         for (std::size_t i = 0; i < symbols.size(); ++i) {
-            result_obj[symbols[i]->get_name()] = solution[i]->__str__();
-            summary += (i == 0 ? "" : ", ") + symbols[i]->get_name() + " = " + solution[i]->__str__();
+            result_obj[symbols[i]->get_name()] = mathsdk::str(solution[i]);
+            summary += (i == 0 ? "" : ", ") + symbols[i]->get_name() + " = " + mathsdk::str(solution[i]);
         }
         explain(trace, "solve_system", std::string(equations), summary, [&](StepTrace &steps) {
             mathsdk::trace_linear_system(split(equations, ';'), system, symbols, solution, steps);
@@ -631,6 +638,82 @@ MathSdkStatus compute_solve_linear_system(
     } catch (...) {
         return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
     }
+}
+
+// SymEngine's series expansion silently mis-expands a function whose
+// argument has a pole at the point, e.g. atan(1/x) at 0 "tends" to 0, so a
+// limit is reported only when evaluating near the target agrees with it.
+bool limit_confirmed_numerically(
+    const SymEngine::RCP<const SymEngine::Basic> &f,
+    const SymEngine::RCP<const SymEngine::Symbol> &x,
+    const SymEngine::RCP<const SymEngine::Basic> &target,
+    int direction,
+    const SymEngine::RCP<const SymEngine::Basic> &limit
+)
+{
+    SymEngine::map_basic_basic parameters;
+    double sample = 0.6180339887;
+    for (const auto &symbol : SymEngine::free_symbols(*f)) {
+        if (!SymEngine::eq(*symbol, *x)) {
+            parameters[symbol] = SymEngine::real_double(sample);
+            sample += 0.7071067812;
+        }
+    }
+    const auto value_at = [&](const SymEngine::RCP<const SymEngine::Basic> &expr, double point) {
+        auto values = parameters;
+        values[x] = SymEngine::real_double(point);
+        return SymEngine::eval_double(*SymEngine::subs(expr, values));
+    };
+
+    std::vector<std::vector<double>> sides;
+    if (SymEngine::is_a_sub<SymEngine::Infty>(*target)) {
+        const double sign = SymEngine::down_cast<const SymEngine::Infty &>(*target).is_positive() ? 1.0 : -1.0;
+        sides.push_back({sign * 1e2, sign * 1e3, sign * 1e4});
+    } else {
+        const auto a = SymEngine::eval_double(*SymEngine::subs(target, parameters));
+        for (const double side : {1.0, -1.0}) {
+            if (direction == 0 || direction == side) {
+                sides.push_back({a + side * 1e-2, a + side * 1e-3, a + side * 1e-4});
+            }
+        }
+    }
+
+    const bool infinite = SymEngine::is_a_sub<SymEngine::Infty>(*limit);
+    try {
+        for (const auto &points : sides) {
+            std::vector<double> values;
+            for (const auto point : points) {
+                values.push_back(value_at(f, point));
+                if (!std::isfinite(values.back())) {
+                    return false;
+                }
+            }
+            if (infinite) {
+                const double sign = SymEngine::down_cast<const SymEngine::Infty &>(*limit).is_positive() ? 1.0 : -1.0;
+                for (std::size_t i = 0; i < values.size(); ++i) {
+                    if (values[i] * sign <= 0 || (i > 0 && std::abs(values[i]) <= std::abs(values[i - 1]))) {
+                        return false;
+                    }
+                }
+                if (std::abs(values.back()) < 10 * std::abs(values.front())) {
+                    return false;
+                }
+                continue;
+            }
+            const auto expected = SymEngine::eval_double(*SymEngine::subs(limit, parameters));
+            for (std::size_t i = 1; i < values.size(); ++i) {
+                if (std::abs(values[i] - expected) > std::abs(values[i - 1] - expected) + 1e-12) {
+                    return false;
+                }
+            }
+            if (std::abs(values.back() - expected) > 0.05 * std::max(1.0, std::abs(expected))) {
+                return false;
+            }
+        }
+    } catch (const std::exception &) {
+        return false;
+    }
+    return true;
 }
 
 MathSdkStatus compute_limit(
@@ -666,8 +749,8 @@ MathSdkStatus compute_limit(
     }
 
     try {
-        const auto parsed_expr = SymEngine::parse(expression);
-        const auto parsed_var = SymEngine::parse(variable);
+        const auto parsed_expr = mathsdk::parse(expression);
+        const auto parsed_var = mathsdk::parse(variable);
         if (!SymEngine::is_a<SymEngine::Symbol>(*parsed_var)) {
             return write_error(
                 MATHSDK_STATUS_INVALID_ARGUMENT,
@@ -676,16 +759,39 @@ MathSdkStatus compute_limit(
             );
         }
         const auto symbol = SymEngine::rcp_static_cast<const SymEngine::Symbol>(parsed_var);
-        const auto target_value = SymEngine::parse(target);
+        const auto target_value = mathsdk::parse(target);
 
         static const auto h = SymEngine::symbol("__mathsdk_limit_h");
-        const SymEngine::map_basic_basic shift{{symbol, SymEngine::add(target_value, h)}};
+        auto approach = SymEngine::add(target_value, h);
+        // Substituting `oo + h` lets SymEngine's infinity arithmetic answer,
+        // and it reports 1**oo as 1: (1 + 1/x)**x would "tend" to 1, not E.
+        if (SymEngine::is_a_sub<SymEngine::Infty>(*target_value)) {
+            const auto &infinity = SymEngine::down_cast<const SymEngine::Infty &>(*target_value);
+            if (!infinity.is_positive() && !infinity.is_negative()) {
+                return write_error(
+                    MATHSDK_STATUS_INVALID_ARGUMENT,
+                    "target must be a number, oo or -oo",
+                    out_error
+                );
+            }
+            approach = SymEngine::div(infinity.is_positive() ? SymEngine::one : SymEngine::minus_one, h);
+            direction = 1;
+        }
+        const SymEngine::map_basic_basic shift{{symbol, approach}};
         const auto shifted = SymEngine::subs(parsed_expr, shift);
 
         constexpr unsigned prec = 12;
         const auto series = SymEngine::UnivariateSeries::series(shifted, h->get_name(), prec);
 
-        const auto explained = [&](const std::string &result) {
+        const auto explained = [&](const SymEngine::RCP<const SymEngine::Basic> &value) {
+            if (!limit_confirmed_numerically(parsed_expr, symbol, target_value, direction, value)) {
+                return write_error(
+                    MATHSDK_STATUS_NOT_IMPLEMENTED,
+                    "the limit could not be confirmed by evaluating near the target",
+                    out_error
+                );
+            }
+            const auto result = mathsdk::str(value);
             explain(
                 trace,
                 "limit",
@@ -705,11 +811,19 @@ MathSdkStatus compute_limit(
             if (SymEngine::eq(*coeff, *SymEngine::zero)) {
                 continue;
             }
+            if (SymEngine::has_symbol(*coeff, *h) || SymEngine::eq(*coeff, *SymEngine::Nan)
+                || SymEngine::is_a_sub<SymEngine::Infty>(*coeff)) {
+                return write_error(
+                    MATHSDK_STATUS_NOT_IMPLEMENTED,
+                    "the series could not isolate a finite leading term",
+                    out_error
+                );
+            }
             if (order == 0) {
-                return explained(coeff->__str__());
+                return explained(coeff);
             }
             if (order > 0) {
-                return explained("0");
+                return explained(SymEngine::zero);
             }
 
             if (direction == 0 && order % 2 != 0) {
@@ -722,7 +836,7 @@ MathSdkStatus compute_limit(
             const auto coeff_sign = SymEngine::eval_double(*coeff) >= 0.0 ? 1 : -1;
             const auto side_sign = (order % 2 != 0 && direction == -1) ? -1 : 1;
             const auto is_positive = (coeff_sign * side_sign) > 0;
-            return explained(is_positive ? "oo" : "-oo");
+            return explained(is_positive ? SymEngine::Inf : SymEngine::NegInf);
         }
 
         return write_error(
@@ -776,8 +890,8 @@ MathSdkStatus compute_integral(
     }
 
     try {
-        const auto parsed_expr = SymEngine::parse(expression);
-        const auto parsed_var = SymEngine::parse(variable);
+        const auto parsed_expr = mathsdk::parse(expression);
+        const auto parsed_var = mathsdk::parse(variable);
         if (!SymEngine::is_a<SymEngine::Symbol>(*parsed_var)) {
             return write_error(
                 MATHSDK_STATUS_INVALID_ARGUMENT,
@@ -797,23 +911,24 @@ MathSdkStatus compute_integral(
             return write_error(
                 MATHSDK_STATUS_NOT_IMPLEMENTED,
                 "No antiderivative found with the supported rule set "
-                "(power rule, exp/log, sin/cos, linearity, linear-argument substitution)",
+                "(power rule, exp/log, sin/cos/tan, arctan, sin**2/cos**2, linearity, "
+                "linear and u-substitution, integration by parts)",
                 out_error
             );
         }
         const auto integral = mathsdk::integral_str(parsed_expr, symbol);
 
         if (!has_lower) {
-            const auto result = antiderivative->__str__() + " + C";
+            const auto result = mathsdk::str(antiderivative) + " + C";
             explain(trace, "integrate", integral, result, [&](StepTrace &steps) {
                 steps = antiderivative_steps;
-                steps.add("add_constant", antiderivative->__str__(), result, true);
+                steps.add("add_constant", mathsdk::str(antiderivative), result, true);
             });
             return write_result(result, out_result, out_error);
         }
 
-        const auto lower = SymEngine::parse(lower_bound);
-        const auto upper = SymEngine::parse(upper_bound);
+        const auto lower = mathsdk::parse(lower_bound);
+        const auto upper = mathsdk::parse(upper_bound);
         const auto lower_value = SymEngine::eval_double(*lower);
         const auto upper_value = SymEngine::eval_double(*upper);
         if (lower_value >= upper_value) {
@@ -861,7 +976,7 @@ MathSdkStatus compute_integral(
             );
         }
 
-        const auto result = definite_value->__str__();
+        const auto result = mathsdk::str(definite_value);
         explain(
             trace,
             "integrate",
@@ -871,7 +986,7 @@ MathSdkStatus compute_integral(
             [&](StepTrace &steps) {
                 steps = antiderivative_steps;
                 const auto name = symbol->get_name();
-                const auto f = antiderivative->__str__();
+                const auto f = mathsdk::str(antiderivative);
                 steps.add(
                     "evaluate_upper_bound",
                     mathsdk::replace_symbol(f, name, mathsdk::str(upper)),
@@ -936,8 +1051,8 @@ MathSdkStatus compute_series(
     }
 
     try {
-        const auto parsed_expr = SymEngine::parse(expression);
-        const auto parsed_var = SymEngine::parse(variable);
+        const auto parsed_expr = mathsdk::parse(expression);
+        const auto parsed_var = mathsdk::parse(variable);
         if (!SymEngine::is_a<SymEngine::Symbol>(*parsed_var)) {
             return write_error(
                 MATHSDK_STATUS_INVALID_ARGUMENT,
@@ -946,7 +1061,7 @@ MathSdkStatus compute_series(
             );
         }
         const auto symbol = SymEngine::rcp_static_cast<const SymEngine::Symbol>(parsed_var);
-        const auto point = SymEngine::parse(around_point);
+        const auto point = mathsdk::parse(around_point);
 
         static const auto h = SymEngine::symbol("__mathsdk_series_h");
         const SymEngine::map_basic_basic shift{{symbol, SymEngine::add(point, h)}};
@@ -959,19 +1074,31 @@ MathSdkStatus compute_series(
             ? SymEngine::RCP<const SymEngine::Basic>(symbol)
             : SymEngine::sub(symbol, point);
 
-        SymEngine::RCP<const SymEngine::Basic> expansion = SymEngine::zero;
+        std::map<int, SymEngine::RCP<const SymEngine::Basic>> terms;
         for (const auto &[exponent, coefficient] : series->as_dict()) {
             if (exponent < 0 || exponent >= order) {
                 continue;
             }
-            const auto term = SymEngine::mul(coefficient, SymEngine::pow(offset, SymEngine::integer(exponent)));
-            expansion = SymEngine::add(expansion, term);
+            terms[exponent] = SymEngine::mul(coefficient, SymEngine::pow(offset, SymEngine::integer(exponent)));
         }
 
-        const auto order_term = "O(" + offset->__str__() + "**" + std::to_string(order) + ")";
-        const auto result = SymEngine::eq(*expansion, *SymEngine::zero)
-            ? order_term
-            : expansion->__str__() + " + " + order_term;
+        SymEngine::RCP<const SymEngine::Basic> expansion = SymEngine::zero;
+        std::string shown;
+        for (const auto &[exponent, term] : terms) {
+            if (SymEngine::eq(*term, *SymEngine::zero)) {
+                continue;
+            }
+            expansion = SymEngine::add(expansion, term);
+            const auto text = mathsdk::str(term);
+            if (shown.empty()) {
+                shown = text;
+            } else {
+                shown += text[0] == '-' ? " - " + text.substr(1) : " + " + text;
+            }
+        }
+
+        const auto order_term = "O(" + mathsdk::wrap(mathsdk::str(offset)) + "**" + std::to_string(order) + ")";
+        const auto result = shown.empty() ? order_term : shown + " + " + order_term;
 
         explain(trace, "series_expansion", mathsdk::str(parsed_expr), result, [&](StepTrace &steps) {
             mathsdk::trace_series(parsed_expr, symbol, point, order, expansion, result, steps);
@@ -1037,7 +1164,7 @@ MathSdkStatus compute_matrix_op(
                     out_error
                 );
             }
-            const auto result = a.det()->__str__();
+            const auto result = mathsdk::str(a.det());
             return finish(result, result, nullptr);
         }
 
@@ -1137,8 +1264,8 @@ MathSdkStatus compute_ode_solve_separable(
     }
 
     try {
-        const auto parsed_x = SymEngine::parse(x_variable);
-        const auto parsed_y = SymEngine::parse(y_variable);
+        const auto parsed_x = mathsdk::parse(x_variable);
+        const auto parsed_y = mathsdk::parse(y_variable);
         if (!SymEngine::is_a<SymEngine::Symbol>(*parsed_x)
             || !SymEngine::is_a<SymEngine::Symbol>(*parsed_y)) {
             return write_error(
@@ -1157,7 +1284,7 @@ MathSdkStatus compute_ode_solve_separable(
             );
         }
 
-        const auto parsed_g = SymEngine::parse(g_of_y);
+        const auto parsed_g = mathsdk::parse(g_of_y);
         if (SymEngine::eq(*parsed_g, *SymEngine::zero)) {
             return write_error(
                 MATHSDK_STATUS_DIVISION_BY_ZERO,
@@ -1178,7 +1305,7 @@ MathSdkStatus compute_ode_solve_separable(
             );
         }
 
-        const auto parsed_f = SymEngine::parse(f_of_x);
+        const auto parsed_f = mathsdk::parse(f_of_x);
         const auto x_side = mathsdk::try_integrate(parsed_f, x, integration_trace);
         if (x_side.is_null()) {
             return write_error(
@@ -1189,7 +1316,7 @@ MathSdkStatus compute_ode_solve_separable(
             );
         }
 
-        const auto result = y_side->__str__() + " = " + x_side->__str__() + " + C";
+        const auto result = mathsdk::str(y_side) + " = " + mathsdk::str(x_side) + " + C";
         const auto equation = "Derivative(" + y->get_name() + ", " + x->get_name() + ") = "
             + mathsdk::wrap(mathsdk::str(parsed_f)) + "*" + mathsdk::wrap(mathsdk::str(parsed_g));
         const auto separated = mathsdk::integral_str(inverse_g, y) + " = "
@@ -1207,6 +1334,35 @@ MathSdkStatus compute_ode_solve_separable(
     } catch (...) {
         return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
     }
+}
+
+// A difference that does not reduce to 0 can still be 0 through an identity
+// SymEngine does not apply, such as sin(x)**2 + cos(x)**2 = 1, so two
+// expressions are reported as different only where they evaluate apart.
+bool differ_numerically(
+    const SymEngine::RCP<const SymEngine::Basic> &a,
+    const SymEngine::RCP<const SymEngine::Basic> &b
+)
+{
+    const double samples[] = {0.6180339887, 1.4142135624, -2.2360679775};
+    const auto symbols = SymEngine::free_symbols(*SymEngine::sub(a, b));
+    for (std::size_t i = 0; i < 3; ++i) {
+        SymEngine::map_basic_basic at;
+        auto k = i;
+        for (const auto &symbol : symbols) {
+            at[symbol] = SymEngine::real_double(samples[k++ % 3]);
+        }
+        try {
+            const auto left = SymEngine::eval_double(*SymEngine::subs(a, at));
+            const auto right = SymEngine::eval_double(*SymEngine::subs(b, at));
+            const auto scale = std::max({1.0, std::abs(left), std::abs(right)});
+            if (std::isfinite(left) && std::isfinite(right) && std::abs(left - right) > 1e-9 * scale) {
+                return true;
+            }
+        } catch (const std::exception &) {
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -1285,7 +1441,7 @@ MathSdkStatus math_sdk_evaluate_numeric(
 
     SymEngine::RCP<const SymEngine::Basic> parsed;
     try {
-        parsed = SymEngine::parse(expression);
+        parsed = mathsdk::parse(expression);
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
@@ -1513,6 +1669,96 @@ MathSdkStatus math_sdk_ode_solve_separable_steps(
     return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
         return compute_ode_solve_separable(f_of_x, g_of_y, x_variable, y_variable, out_result, out_error, trace);
     });
+}
+
+MathSdkStatus math_sdk_equivalent(
+    const char *expression_a,
+    const char *expression_b,
+    const char *variable,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    if (out_result == nullptr || out_error == nullptr) {
+        return MATHSDK_STATUS_INVALID_ARGUMENT;
+    }
+
+    *out_result = nullptr;
+    *out_error = nullptr;
+
+    if (is_blank(expression_a) || is_blank(expression_b) || is_blank(variable)) {
+        return write_error(
+            MATHSDK_STATUS_INVALID_ARGUMENT,
+            "expression_a, expression_b, and variable are required",
+            out_error
+        );
+    }
+
+    try {
+        const auto a = mathsdk::parse(expression_a);
+        const auto b = mathsdk::parse(expression_b);
+        const auto parsed_var = mathsdk::parse(variable);
+        if (!SymEngine::is_a<SymEngine::Symbol>(*parsed_var)) {
+            return write_error(
+                MATHSDK_STATUS_INVALID_ARGUMENT,
+                "variable must be a single symbol, e.g. \"x\"",
+                out_error
+            );
+        }
+        const auto symbol = SymEngine::rcp_static_cast<const SymEngine::Symbol>(parsed_var);
+
+        bool equivalent = true;
+        boost::json::array differ_at;
+        if (!SymEngine::eq(*a, *b)) {
+            equivalent = mathsdk::equivalent(a, b);
+            if (!equivalent && !differ_numerically(a, b)) {
+                return write_error(
+                    MATHSDK_STATUS_NOT_IMPLEMENTED,
+                    "could not decide whether the expressions are equivalent",
+                    out_error
+                );
+            }
+            std::vector<mathsdk::Expr> excluded_a;
+            std::vector<mathsdk::Expr> excluded_b;
+            if (!mathsdk::excluded_values(a, symbol, excluded_a)
+                || !mathsdk::excluded_values(b, symbol, excluded_b)) {
+                return write_error(
+                    MATHSDK_STATUS_NOT_IMPLEMENTED,
+                    "could not find every value where the expressions are undefined",
+                    out_error
+                );
+            }
+            std::vector<mathsdk::Expr> differing;
+            const auto add_unshared = [&](const auto &values, const auto &others) {
+                for (const auto &value : values) {
+                    bool shared = false;
+                    for (const auto &other : others) {
+                        shared = shared || mathsdk::equivalent(value, other);
+                    }
+                    if (!shared) {
+                        differing.push_back(value);
+                    }
+                }
+            };
+            add_unshared(excluded_a, excluded_b);
+            add_unshared(excluded_b, excluded_a);
+            mathsdk::sort_values(differing);
+            for (const auto &value : differing) {
+                differ_at.push_back(boost::json::string(mathsdk::str(value)));
+            }
+        }
+
+        boost::json::object result;
+        result["equivalent"] = equivalent;
+        result["differ_at"] = differ_at;
+        return write_result(boost::json::serialize(result), out_result, out_error);
+    } catch (SymEngine::SymEngineException &error) {
+        return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
+    } catch (const std::exception &error) {
+        return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, error.what(), out_error);
+    } catch (...) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
+    }
 }
 
 void math_sdk_free_string(char *value) noexcept

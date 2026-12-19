@@ -1,6 +1,9 @@
 #include "steps.h"
 
+#include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <map>
 #include <regex>
 
 #ifndef BOOST_ALL_NO_LIB
@@ -10,7 +13,14 @@
 
 #include <symengine/add.h>
 #include <symengine/constants.h>
+#include <symengine/functions.h>
+#include <symengine/integer.h>
+#include <symengine/mul.h>
 #include <symengine/parser.h>
+#include <symengine/pow.h>
+#include <symengine/printers/strprinter.h>
+#include <symengine/rational.h>
+#include <symengine/subs.h>
 
 namespace mathsdk
 {
@@ -27,6 +37,161 @@ std::string without_spaces(const std::string &text)
         }
     }
     return out;
+}
+
+int monomial_degree(const SymEngine::Basic &term)
+{
+    if (SymEngine::is_a_Number(term)) {
+        return 0;
+    }
+    if (SymEngine::is_a<SymEngine::Symbol>(term)) {
+        return 1;
+    }
+    if (SymEngine::is_a<SymEngine::Pow>(term)) {
+        const auto &power = SymEngine::down_cast<const SymEngine::Pow &>(term);
+        if (!SymEngine::is_a<SymEngine::Symbol>(*power.get_base())
+            || !SymEngine::is_a<SymEngine::Integer>(*power.get_exp())) {
+            return -1;
+        }
+        const auto &exponent = SymEngine::down_cast<const SymEngine::Integer &>(*power.get_exp());
+        return exponent.is_positive() && exponent.as_integer_class() <= 1000
+            ? static_cast<int>(exponent.as_int())
+            : -1;
+    }
+    if (SymEngine::is_a<SymEngine::Mul>(term)) {
+        int degree = 0;
+        for (const auto &factor : term.get_args()) {
+            const auto inner = monomial_degree(*factor);
+            if (inner < 0) {
+                return -1;
+            }
+            degree += inner;
+        }
+        return degree;
+    }
+    return -1;
+}
+
+struct PrinterOrder {
+    bool operator()(const Expr &a, const Expr &b) const
+    {
+        return !a->__eq__(*b) && a->__cmp__(*b) == -1;
+    }
+};
+
+// SymEngine writes sums constant first (`-4 + 15*x`); a polynomial reads
+// highest power first and constant last (`15*x - 4`), as written by hand.
+// Any other sum keeps SymEngine's order, so `1 - 2*sqrt(2)` stays as is.
+class SchoolPrinter : public SymEngine::BaseVisitor<SchoolPrinter, SymEngine::StrPrinter>
+{
+public:
+    using SymEngine::StrPrinter::bvisit;
+
+    void bvisit(const SymEngine::Add &x)
+    {
+        const std::map<Expr, SymEngine::RCP<const SymEngine::Number>, PrinterOrder> terms(
+            x.get_dict().begin(),
+            x.get_dict().end()
+        );
+        std::vector<std::pair<int, std::string>> printed;
+        for (const auto &[term, coefficient] : terms) {
+            const auto degree = monomial_degree(*term);
+            if (degree < 0) {
+                SymEngine::StrPrinter::bvisit(x);
+                return;
+            }
+            std::string text;
+            if (SymEngine::eq(*coefficient, *SymEngine::one)) {
+                text = parenthesizeLT(term, SymEngine::PrecedenceEnum::Add);
+            } else if (SymEngine::eq(*coefficient, *SymEngine::minus_one)) {
+                text = "-" + parenthesizeLT(term, SymEngine::PrecedenceEnum::Mul);
+            } else {
+                text = parenthesizeLT(coefficient, SymEngine::PrecedenceEnum::Mul) + print_mul()
+                    + parenthesizeLT(term, SymEngine::PrecedenceEnum::Mul);
+            }
+            printed.emplace_back(degree, text);
+        }
+        std::stable_sort(printed.begin(), printed.end(), [](const auto &a, const auto &b) {
+            return a.first > b.first;
+        });
+        if (!SymEngine::eq(*x.get_coef(), *SymEngine::zero)) {
+            printed.emplace_back(0, apply(x.get_coef()));
+        }
+        std::string out;
+        for (const auto &[degree, text] : printed) {
+            if (out.empty()) {
+                out = text;
+            } else if (text[0] == '-') {
+                out += " - " + text.substr(1);
+            } else {
+                out += " + " + text;
+            }
+        }
+        str_ = out;
+    }
+};
+
+void collect_school_rewrites(const SymEngine::Basic &expr, SymEngine::map_basic_basic &out)
+{
+    if (SymEngine::is_a<SymEngine::Pow>(expr)) {
+        const auto &power = SymEngine::down_cast<const SymEngine::Pow &>(expr);
+        long long outside = 1;
+        long long inside = 1;
+        if (SymEngine::eq(*power.get_exp(), *SymEngine::rational(1, 2))
+            && split_square(power.get_base(), outside, inside)) {
+            out[expr.rcp_from_this()] = SymEngine::mul(
+                SymEngine::integer(outside),
+                SymEngine::sqrt(SymEngine::integer(inside))
+            );
+        }
+    }
+    if (SymEngine::is_a<SymEngine::Log>(expr)) {
+        long long base = 0;
+        int exponent = 0;
+        if (perfect_power(SymEngine::down_cast<const SymEngine::Log &>(expr).get_arg(), base, exponent)) {
+            out[expr.rcp_from_this()] = SymEngine::mul(
+                SymEngine::integer(exponent),
+                SymEngine::log(SymEngine::integer(base))
+            );
+        }
+    }
+    for (const auto &arg : expr.get_args()) {
+        collect_school_rewrites(*arg, out);
+    }
+}
+
+// SymEngine takes only perfect roots out of a square root and leaves the
+// logarithm of a power alone, so `sqrt(72)` and `log(8)/log(2)` stay as
+// typed; schools write `6*sqrt(2)` and `3`.
+Expr in_school_form(const Expr &expr)
+{
+    SymEngine::map_basic_basic rewrites;
+    collect_school_rewrites(*expr, rewrites);
+    return rewrites.empty() ? expr : SymEngine::subs(expr, rewrites);
+}
+
+void collect_real_odd_roots(const SymEngine::Basic &expr, SymEngine::map_basic_basic &out)
+{
+    if (SymEngine::is_a<SymEngine::Pow>(expr)) {
+        const auto &power = SymEngine::down_cast<const SymEngine::Pow &>(expr);
+        const auto base = power.get_base();
+        const auto exponent = power.get_exp();
+        if ((SymEngine::is_a<SymEngine::Integer>(*base) || SymEngine::is_a<SymEngine::Rational>(*base))
+            && SymEngine::down_cast<const SymEngine::Number &>(*base).is_negative()
+            && SymEngine::is_a<SymEngine::Rational>(*exponent)) {
+            const auto &fraction = SymEngine::down_cast<const SymEngine::Rational &>(*exponent);
+            if (fraction.get_den()->as_integer_class() % 2 != 0) {
+                const bool odd = fraction.get_num()->as_integer_class() % 2 != 0;
+                out[expr.rcp_from_this()] = SymEngine::mul(
+                    odd ? SymEngine::minus_one : SymEngine::one,
+                    SymEngine::pow(SymEngine::neg(base), exponent)
+                );
+            }
+        }
+    }
+    for (const auto &arg : expr.get_args()) {
+        collect_real_odd_roots(*arg, out);
+    }
 }
 
 } // namespace
@@ -54,9 +219,30 @@ void StepTrace::operation(
     steps_.push_back(Step{rule, before, after, operand});
 }
 
+void StepTrace::set_parts(std::size_t step, std::vector<std::size_t> parts)
+{
+    steps_.at(step).parts = std::move(parts);
+}
+
+void StepTrace::set_data(std::size_t step, boost::json::object data)
+{
+    steps_.at(step).data = std::move(data);
+}
+
 void StepTrace::append(const StepTrace &other)
 {
-    steps_.insert(steps_.end(), other.steps_.begin(), other.steps_.end());
+    const auto offset = steps_.size();
+    for (auto step : other.steps_) {
+        for (auto &part : step.parts) {
+            part += offset;
+        }
+        steps_.push_back(std::move(step));
+    }
+}
+
+std::size_t StepTrace::size() const
+{
+    return steps_.size();
 }
 
 void StepTrace::clear()
@@ -80,19 +266,91 @@ std::string StepTrace::to_json() const
         if (!step.operand.empty()) {
             entry["operand"] = step.operand;
         }
+        if (!step.parts.empty()) {
+            boost::json::array parts;
+            for (const auto part : step.parts) {
+                parts.push_back(part);
+            }
+            entry["parts"] = std::move(parts);
+        }
+        if (!step.data.empty()) {
+            entry["data"] = step.data;
+        }
         steps.push_back(std::move(entry));
     }
     return boost::json::serialize(steps);
 }
 
+// SymEngine takes the principal complex root, so (-8)**(1/3) would be
+// 1 + I*sqrt(3); a school calculator, and every course before complex
+// numbers, means the real root -2.
+Expr parse(const std::string &text)
+{
+    const auto parsed = SymEngine::parse(text);
+    SymEngine::map_basic_basic roots;
+    collect_real_odd_roots(*parsed, roots);
+    return roots.empty() ? parsed : SymEngine::subs(parsed, roots);
+}
+
 std::string str(const Expr &expr)
 {
-    return expr->__str__();
+    SchoolPrinter printer;
+    return printer.apply(in_school_form(expr));
+}
+
+bool perfect_power(const Expr &value, long long &base, int &exponent)
+{
+    if (!SymEngine::is_a<SymEngine::Integer>(*value)) {
+        return false;
+    }
+    const auto &integer = SymEngine::down_cast<const SymEngine::Integer &>(*value);
+    if (integer.as_integer_class() <= 3 || integer.as_integer_class() >= 1000000000) {
+        return false;
+    }
+    const long long n = integer.as_int();
+    for (int k = 30; k >= 2; --k) {
+        const auto estimate = std::llround(std::pow(static_cast<double>(n), 1.0 / k));
+        for (const auto candidate : {estimate - 1, estimate, estimate + 1}) {
+            if (candidate < 2) {
+                continue;
+            }
+            long long product = 1;
+            for (int i = 0; i < k && product <= n; ++i) {
+                product *= candidate;
+            }
+            if (product == n) {
+                base = candidate;
+                exponent = k;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool split_square(const Expr &radicand, long long &outside, long long &inside)
+{
+    if (!SymEngine::is_a<SymEngine::Integer>(*radicand)) {
+        return false;
+    }
+    const auto &value = SymEngine::down_cast<const SymEngine::Integer &>(*radicand);
+    if (value.as_integer_class() <= 1 || value.as_integer_class() >= 1000000000) {
+        return false;
+    }
+    outside = 1;
+    inside = value.as_int();
+    for (long long d = 2; d * d <= inside; ++d) {
+        while (inside % (d * d) == 0) {
+            inside /= d * d;
+            outside *= d;
+        }
+    }
+    return outside > 1;
 }
 
 std::string canonical(const std::string &expression)
 {
-    return str(SymEngine::parse(expression));
+    return str(mathsdk::parse(expression));
 }
 
 bool same_text(const std::string &a, const std::string &b)
@@ -105,7 +363,8 @@ bool equivalent(const Expr &a, const Expr &b)
     Expr numerator;
     Expr denominator;
     SymEngine::as_numer_denom(SymEngine::sub(a, b), SymEngine::outArg(numerator), SymEngine::outArg(denominator));
-    return SymEngine::eq(*SymEngine::expand(numerator), *SymEngine::zero);
+    const auto value = SymEngine::expand(in_school_form(numerator));
+    return SymEngine::is_a_Number(*value) && SymEngine::down_cast<const SymEngine::Number &>(*value).is_zero();
 }
 
 bool is_atom(const std::string &text)

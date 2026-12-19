@@ -1,10 +1,13 @@
 #include "steps.h"
 
+#include <algorithm>
 #include <stdexcept>
 
 #include <symengine/add.h>
+#include <symengine/complex.h>
 #include <symengine/constants.h>
 #include <symengine/derivative.h>
+#include <symengine/functions.h>
 #include <symengine/mul.h>
 #include <symengine/integer.h>
 #include <symengine/parser.h>
@@ -140,6 +143,12 @@ std::vector<Expr> linear_roots(const Expr &a, const Expr &b, const Var &x, StepT
     return {root};
 }
 
+bool is_negative_number(const Expr &value)
+{
+    return SymEngine::is_a_Number(*value)
+        && SymEngine::down_cast<const SymEngine::Number &>(*value).is_negative();
+}
+
 std::vector<Expr> quadratic_roots(
     const Expr &a,
     const Expr &b,
@@ -155,8 +164,8 @@ std::vector<Expr> quadratic_roots(
     const auto root = SymEngine::sqrt(discriminant);
     const auto twice_a = SymEngine::mul(SymEngine::integer(2), a);
     const auto roots = distinct_roots({
-        SymEngine::div(SymEngine::sub(SymEngine::neg(b), root), twice_a),
-        SymEngine::div(SymEngine::add(SymEngine::neg(b), root), twice_a),
+        SymEngine::expand(SymEngine::div(SymEngine::sub(SymEngine::neg(b), root), twice_a)),
+        SymEngine::expand(SymEngine::div(SymEngine::add(SymEngine::neg(b), root), twice_a)),
     });
     if (trace != nullptr) {
         const auto poly = SymEngine::add(
@@ -169,12 +178,22 @@ std::vector<Expr> quadratic_roots(
             "a = " + str(a) + ", b = " + str(b) + ", c = " + str(c),
             true
         );
+        trace->set_data(trace->size() - 1, {{"a", str(a)}, {"b", str(b)}, {"c", str(c)}});
         trace->add(
             "discriminant",
             wrap(str(b)) + "**2 - 4*" + wrap(str(a)) + "*" + wrap(str(c)),
             str(discriminant),
             true
         );
+        boost::json::object discriminant_data{{"value", str(discriminant)}};
+        if (SymEngine::is_a_Number(*discriminant)) {
+            const auto &number = SymEngine::down_cast<const SymEngine::Number &>(*discriminant);
+            discriminant_data["sign"] = number.is_zero() ? "zero" : number.is_negative() ? "negative" : "positive";
+        }
+        trace->set_data(trace->size() - 1, std::move(discriminant_data));
+        if (is_negative_number(discriminant)) {
+            trace->add("no_real_roots", "sqrt(" + str(discriminant) + ")", str(root), true);
+        }
         const auto formula = [&](const char *sign) {
             return x->get_name() + " = (" + str(SymEngine::neg(b)) + " " + sign + " sqrt("
                 + str(discriminant) + "))/" + wrap(str(twice_a));
@@ -427,6 +446,9 @@ std::vector<Expr> solve_quadratic(Expr lhs, Expr rhs, const Var &x, StepTrace &t
 
     isolate_power(lhs, rhs, 2, x, trace);
     const auto root = SymEngine::sqrt(rhs);
+    if (is_negative_number(rhs)) {
+        trace.add("no_real_roots", "sqrt(" + str(rhs) + ")", str(root), true);
+    }
     const auto roots = distinct_roots({SymEngine::neg(root), root});
     const auto both = x->get_name() + " = -sqrt(" + str(rhs) + "), " + x->get_name() + " = sqrt("
         + str(rhs) + ")";
@@ -517,6 +539,146 @@ void check_roots(
     }
 }
 
+namespace
+{
+
+bool is_real(const Expr &value)
+{
+    if (SymEngine::is_a<SymEngine::Complex>(*value)) {
+        return false;
+    }
+    for (const auto &arg : value->get_args()) {
+        if (!is_real(arg)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void trace_domain(const std::string &equation, const Expr &zero_form, const Var &x, StepTrace &trace)
+{
+    std::vector<Expr> excluded;
+    if (!excluded_values(zero_form, x, excluded)) {
+        return;
+    }
+    std::string restriction;
+    for (const auto &value : excluded) {
+        restriction += (restriction.empty() ? "" : ", ") + x->get_name() + " != " + str(value);
+    }
+    if (!restriction.empty()) {
+        trace.add("domain_restriction", equation, restriction, true);
+    }
+}
+
+void verify_roots(
+    const Expr &lhs,
+    const Expr &rhs,
+    const std::vector<Expr> &roots,
+    const Var &x,
+    StepTrace &trace
+)
+{
+    if (trace.empty()) {
+        return;
+    }
+    const auto equation = str(lhs) + " = " + str(rhs);
+    for (const auto &root : roots) {
+        if (!is_real(root)) {
+            continue;
+        }
+        const SymEngine::map_basic_basic at{{x, root}};
+        const auto left = SymEngine::expand(SymEngine::subs(lhs, at));
+        const auto right = SymEngine::expand(SymEngine::subs(rhs, at));
+        if (equivalent(left, right)) {
+            trace.add(
+                "verify_solution",
+                replace_symbol(equation, x->get_name(), str(root)),
+                str(right) + " = " + str(right),
+                true
+            );
+        }
+    }
+}
+
+} // namespace
+
+void sort_values(std::vector<Expr> &values)
+{
+    const bool numbers = std::all_of(values.begin(), values.end(), [](const Expr &value) {
+        return SymEngine::is_a_Number(*value);
+    });
+    if (numbers) {
+        std::sort(values.begin(), values.end(), [](const Expr &a, const Expr &b) {
+            return is_negative_number(SymEngine::sub(a, b));
+        });
+    }
+}
+
+bool excluded_values(const Expr &expr, const Var &x, std::vector<Expr> &values)
+{
+    values.clear();
+    Expr numerator;
+    Expr denominator;
+    SymEngine::as_numer_denom(expr, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+    if (!SymEngine::has_symbol(*denominator, *x)) {
+        return true;
+    }
+    const auto solved = SymEngine::solve(denominator, x);
+    if (!SymEngine::is_a<SymEngine::FiniteSet>(*solved)) {
+        return false;
+    }
+    for (const auto &value : solved->get_args()) {
+        if (is_real(value)) {
+            values.push_back(value);
+        }
+    }
+    sort_values(values);
+    return true;
+}
+
+bool binomial_roots(const Expr &poly, const Var &x, std::vector<Expr> &roots)
+{
+    const auto expanded = SymEngine::expand(poly);
+    const auto degree = polynomial_degree(expanded, x);
+    if (degree < 3) {
+        return false;
+    }
+    const auto leading = coefficient_of(expanded, x, degree);
+    const auto constant = coefficient_of(expanded, x, 0);
+    const auto rational = [](const Expr &value) {
+        return SymEngine::is_a<SymEngine::Integer>(*value) || SymEngine::is_a<SymEngine::Rational>(*value);
+    };
+    if (!rational(leading) || !rational(constant) || eq(*constant, *SymEngine::zero)
+        || !equivalent(expanded, SymEngine::add(SymEngine::mul(leading, SymEngine::pow(x, SymEngine::integer(degree))), constant))) {
+        return false;
+    }
+    const auto power = SymEngine::div(SymEngine::neg(constant), leading);
+    const bool positive = !is_negative_number(power);
+    const auto radius = SymEngine::pow(
+        positive ? power : SymEngine::neg(power),
+        SymEngine::div(SymEngine::one, SymEngine::integer(degree))
+    );
+    std::vector<Expr> real;
+    std::vector<Expr> complex;
+    for (int k = 0; k < degree; ++k) {
+        const auto angle = SymEngine::div(
+            SymEngine::mul(SymEngine::pi, SymEngine::integer(2 * k + (positive ? 0 : 1))),
+            SymEngine::integer(degree)
+        );
+        const auto root = SymEngine::expand(
+            SymEngine::mul(radius, SymEngine::add(SymEngine::cos(angle), SymEngine::mul(SymEngine::I, SymEngine::sin(angle))))
+        );
+        const SymEngine::map_basic_basic at{{x, root}};
+        if (!equivalent(SymEngine::subs(expanded, at), SymEngine::zero)) {
+            return false;
+        }
+        (is_real(root) ? real : complex).push_back(root);
+    }
+    roots = real;
+    roots.insert(roots.end(), complex.begin(), complex.end());
+    return true;
+}
+
 void trace_solve(
     const std::string &equation,
     const Var &x,
@@ -526,10 +688,12 @@ void trace_solve(
 )
 {
     const auto equals = equation.find('=');
-    const auto lhs = SymEngine::parse(equation.substr(0, equals));
+    const auto lhs = mathsdk::parse(equation.substr(0, equals));
     const Expr rhs = equals == std::string::npos
         ? Expr(SymEngine::zero)
-        : SymEngine::parse(equation.substr(equals + 1));
+        : mathsdk::parse(equation.substr(equals + 1));
+
+    trace_domain(str(lhs) + " = " + str(rhs), zero_form, x, trace);
 
     if (SymEngine::is_polynomial(*zero_form, SymEngine::set_basic{x})) {
         const auto expanded_lhs = SymEngine::expand(lhs);
@@ -547,6 +711,7 @@ void trace_solve(
                 ? solve_linear(expanded_lhs, expanded_rhs, x, trace)
                 : solve_quadratic(expanded_lhs, expanded_rhs, x, trace);
             check_roots(candidates, roots, x, trace);
+            verify_roots(lhs, rhs, roots, x, trace);
             return;
         }
     }
@@ -581,6 +746,11 @@ void trace_solve(
             x,
             &trace
         );
+    } else if (binomial_roots(expanded, x, candidates)) {
+        Expr left = expanded;
+        Expr right = SymEngine::zero;
+        isolate_power(left, right, degree, x, trace);
+        trace.add("nth_root_both_sides", equation_str(left, right, x), roots_str(x, candidates), true);
     } else if (!factor_polynomial_roots(expanded, x, candidates, &trace)) {
         const auto solved = SymEngine::solve(expanded, x);
         if (!SymEngine::is_a<SymEngine::FiniteSet>(*solved)) {
@@ -592,6 +762,7 @@ void trace_solve(
         trace.add("solve_polynomial", ordered(expanded, x) + " = 0", roots_str(x, candidates), true);
     }
     check_roots(candidates, roots, x, trace);
+    verify_roots(lhs, rhs, roots, x, trace);
 }
 
 Expr trace_determinant(const DenseMatrix &matrix, StepTrace &trace)

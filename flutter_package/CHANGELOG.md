@@ -1,5 +1,45 @@
 # Changelog
 
+## Unreleased
+
+- **New `equivalent` and `equivalence`** compare two expressions in a
+  variable. `equivalence` returns `(equivalent: bool, differAt: List<String>)`:
+  `(x^2 - 1)/(x - 1)` against `x + 1` is equivalent but differs at `1`,
+  where only the first is undefined. A comparison the engine cannot decide,
+  such as `sin(x)^2 + cos(x)^2` against `1`, throws `MathSdkException` with
+  `MATHSDK_STATUS_NOT_IMPLEMENTED` instead of answering wrong.
+- **`solveSteps` checks its solutions.** Each real root ends the trace with
+  a `verify_solution` step that substitutes it back into the equation
+  (`2*4 + 3 = 11` → `11 = 11`). Code that takes the last step as the
+  answer should skip `verify_solution` steps.
+- **`solveSteps` names the excluded values first** when `x` is in a
+  denominator: `domain_restriction`, e.g. `x/(x - 2) = 3` → `x != 2`.
+  `MathStep.before` and `after` can now contain `lhs != rhs`.
+- **Results read the way they are written by hand.** Polynomials come out
+  highest power first and constant last: `15*x - 4` instead of
+  `-4 + 15*x`, and `integral` of `2*x + 3` is `x**2 + 3*x + C`. Other sums
+  keep their order, e.g. `1 - 2*sqrt(2)`.
+- **Square roots are simplified.** `sqrt(72)` is `6*sqrt(2)`, and roots such
+  as `1 + (-1/2)*sqrt(32)` now come out as `1 - 2*sqrt(2)`. The steps show
+  it as `factor_radicand` (`sqrt(72)` → `sqrt(36*2)`) and
+  `extract_square_factor` (→ `6*sqrt(2)`).
+- New `no_real_roots` step in `solveSteps` when the discriminant, or the
+  value of `x**2`, is negative (`sqrt(-16)` → `4*I`), so the app can say
+  the equation has no real solution. The roots are still returned.
+- `series` around a point other than `0` reads in powers of `(x - a)` and
+  its `O` term is parenthesized: `... + O((x - 2)**3)` instead of
+  `O(-2 + x**3)`.
+- **Fixed: `integral` of `1/(1 + x^2)` threw
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.** `1/(a + b*x**2)` with `a, b > 0` is
+  now integrated as an arctangent (`inverse_trig_rule`).
+- **Fixed: a step that only reorders a subtraction**, such as
+  `15*x - 4` → `-4 + 15*x` labelled `subtract`, is no longer reported.
+- **Fixed: `solveSteps` collapsed to a single `solve` step** for equations
+  such as `1/(x^2 - 1) = 1`, whose roots it wrote as `(1/2)*sqrt(8)` while
+  the solver wrote `sqrt(2)`. The `quadratic_formula` step also ends on
+  simplified roots: `x = 1 - 2*sqrt(2)` instead of
+  `x = (1/2)*(2 - 4*sqrt(2))`.
+
 ## 0.3.2
 
 - **Step traces follow the method taught in school.**

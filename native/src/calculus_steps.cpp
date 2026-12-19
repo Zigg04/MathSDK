@@ -105,10 +105,19 @@ Expr differentiate(const Expr &f, const Var &x, StepTrace &trace)
 
     Expr result;
     const char *rule = "differentiate";
+    std::vector<std::size_t> parts;
+    const auto derive = [&](const Expr &part) {
+        const auto before = trace.size();
+        const auto derivative = differentiate(part, x, trace);
+        if (trace.size() > before) {
+            parts.push_back(trace.size() - 1);
+        }
+        return derivative;
+    };
     if (is_a<SymEngine::Add>(*f)) {
         result = SymEngine::zero;
         for (const auto &term : f->get_args()) {
-            result = SymEngine::add(result, differentiate(term, x, trace));
+            result = SymEngine::add(result, derive(term));
         }
         rule = "sum_rule";
     } else if (is_a<SymEngine::Mul>(*f)) {
@@ -125,11 +134,11 @@ Expr differentiate(const Expr &f, const Var &x, StepTrace &trace)
         Expr denominator;
         SymEngine::as_numer_denom(f, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
         if (!eq(*constant, *SymEngine::one)) {
-            result = SymEngine::mul(constant, differentiate(variable, x, trace));
+            result = SymEngine::mul(constant, derive(variable));
             rule = "constant_multiple";
         } else if (depends(denominator, x)) {
-            const auto du = differentiate(numerator, x, trace);
-            const auto dv = differentiate(denominator, x, trace);
+            const auto du = derive(numerator);
+            const auto dv = derive(denominator);
             result = SymEngine::div(
                 SymEngine::sub(SymEngine::mul(du, denominator), SymEngine::mul(numerator, dv)),
                 SymEngine::pow(denominator, SymEngine::integer(2))
@@ -139,7 +148,7 @@ Expr differentiate(const Expr &f, const Var &x, StepTrace &trace)
             const auto factors = f->get_args();
             result = SymEngine::zero;
             for (std::size_t i = 0; i < factors.size(); ++i) {
-                auto term = differentiate(factors[i], x, trace);
+                auto term = derive(factors[i]);
                 for (std::size_t j = 0; j < factors.size(); ++j) {
                     if (j != i) {
                         term = SymEngine::mul(term, factors[j]);
@@ -162,7 +171,7 @@ Expr differentiate(const Expr &f, const Var &x, StepTrace &trace)
                 result = outer;
                 rule = "power_rule";
             } else {
-                result = SymEngine::mul(outer, differentiate(base, x, trace));
+                result = SymEngine::mul(outer, derive(base));
                 rule = "chain_rule";
             }
         } else if (!depends(base, x)) {
@@ -173,7 +182,7 @@ Expr differentiate(const Expr &f, const Var &x, StepTrace &trace)
                 result = outer;
                 rule = "exponential_rule";
             } else {
-                result = SymEngine::mul(outer, differentiate(exponent, x, trace));
+                result = SymEngine::mul(outer, derive(exponent));
                 rule = "chain_rule";
             }
         } else {
@@ -188,7 +197,7 @@ Expr differentiate(const Expr &f, const Var &x, StepTrace &trace)
         } else if (eq(*u, *x)) {
             result = outer;
         } else {
-            result = SymEngine::mul(outer, differentiate(u, x, trace));
+            result = SymEngine::mul(outer, derive(u));
             rule = "chain_rule";
         }
     } else {
@@ -196,6 +205,9 @@ Expr differentiate(const Expr &f, const Var &x, StepTrace &trace)
     }
 
     trace.add(rule, derivative_str(f, x), str(result), true);
+    if (!parts.empty()) {
+        trace.set_parts(trace.size() - 1, parts);
+    }
     return result;
 }
 
@@ -302,6 +314,54 @@ bool cancel_common_root(
     return true;
 }
 
+bool divide_by_highest_power(
+    const Expr &f,
+    const Var &x,
+    const Expr &target,
+    const std::string &limit,
+    const std::string &result,
+    StepTrace &trace
+)
+{
+    Expr numerator;
+    Expr denominator;
+    SymEngine::as_numer_denom(f, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+    const SymEngine::set_basic variables{x};
+    if (!depends(denominator, x) || !SymEngine::is_polynomial(*numerator, variables)
+        || !SymEngine::is_polynomial(*denominator, variables)) {
+        return false;
+    }
+    const auto power = SymEngine::pow(x, SymEngine::integer(polynomial_degree(SymEngine::expand(denominator), x)));
+    const auto top = SymEngine::expand(SymEngine::div(numerator, power));
+    const auto bottom = SymEngine::expand(SymEngine::div(denominator, power));
+    const auto divided = "Limit(" + wrap(str(top)) + "/" + wrap(str(bottom)) + ", " + x->get_name() + ", "
+        + str(target) + ")";
+    trace.add("divide_by_highest_power", limit, divided, true);
+    trace.add("vanishing_terms", divided, result, true);
+    return true;
+}
+
+void reciprocal_substitution(
+    const Expr &f,
+    const Var &x,
+    const Expr &target,
+    const std::string &result,
+    StepTrace &trace
+)
+{
+    const auto t = SymEngine::symbol(SymEngine::has_symbol(*f, *SymEngine::symbol("t")) ? "u" : "t");
+    const bool positive = SymEngine::down_cast<const SymEngine::Infty &>(*target).is_positive();
+    const auto approach = SymEngine::div(positive ? SymEngine::one : SymEngine::minus_one, t);
+    const auto shifted = substitute(f, x, approach);
+    trace.add("reciprocal_substitution", x->get_name() + " = " + str(approach), str(shifted), true);
+
+    constexpr unsigned precision = 12;
+    const auto series = SymEngine::UnivariateSeries::series(shifted, t->get_name(), precision);
+    const auto expansion = series_text(series, t, precision);
+    trace.add("series_expansion", str(shifted), expansion, true);
+    trace.add("leading_term", expansion, result, true);
+}
+
 } // namespace
 
 void trace_derivative(const Expr &f, const Var &x, int order, StepTrace &trace)
@@ -332,7 +392,10 @@ void trace_limit(
 {
     const auto limit = "Limit(" + str(f) + ", " + x->get_name() + ", " + str(target) + ")";
     if (!is_finite_value(target)) {
-        throw std::runtime_error("no detailed trace at infinity");
+        if (!divide_by_highest_power(f, x, target, limit, result, trace)) {
+            reciprocal_substitution(f, x, target, result, trace);
+        }
+        return;
     }
 
     const auto direct = substitute(f, x, target);

@@ -86,7 +86,8 @@ final class MathMatrix {
 /// One step of a `*WithSteps` trace, such as [MathSdkTyped.evaluateWithSteps].
 ///
 /// [before] and [after] use MathSDK's expression syntax, extended with
-/// `lhs = rhs`, comma-separated lists, `Derivative(f, x)`, `Integral(f, x)`,
+/// `lhs = rhs`, `lhs != rhs` (a value the variable cannot take),
+/// comma-separated lists, `Derivative(f, x)`, `Integral(f, x)`,
 /// `Integral(f, x, a, b)`, `Limit(f, x, a)`, `Matrix([[a, b], [c, d]])`,
 /// `det(M)`, `adj(M)`, `transpose(M)` and `EmptySet`.
 final class MathStep {
@@ -164,6 +165,33 @@ extension MathSdkTyped on MathSdk {
       matrixB: matrixB,
     );
     return MathMatrix.parse(raw);
+  }
+
+  ({bool equivalent, List<String> differAt}) equivalence({
+    required String expressionA,
+    required String expressionB,
+    required String variable,
+  }) {
+    final raw = equivalent(
+      expressionA: expressionA,
+      expressionB: expressionB,
+      variable: variable,
+    );
+    return switch (_decode(raw, 'equivalent')) {
+      {
+        'equivalent': final bool equivalent,
+        'differ_at': final List<Object?> differAt,
+      } =>
+        (
+          equivalent: equivalent,
+          differAt: [for (final value in differAt) '$value'],
+        ),
+      _ => throw _parseError(
+        'equivalent',
+        'an object with "equivalent" and "differ_at"',
+        raw,
+      ),
+    };
   }
 
   /// [MathSdk.evaluateSteps], with the trace parsed into [MathStep]s.

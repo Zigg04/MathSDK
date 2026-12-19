@@ -165,8 +165,6 @@ android {
                 path = file("CMakeLists.txt")
             }
         }
-    } else {
-        sourceSets["main"].jniLibs.srcDir(prebuiltDir)
     }
 
     compileOptions {
@@ -176,5 +174,10 @@ android {
 }
 
 if (!buildFromSource) {
+    androidComponents {
+        onVariants { variant ->
+            variant.sources.jniLibs?.addStaticSourceDirectory(prebuiltDir.get().asFile.path)
+        }
+    }
     tasks.named("preBuild") { dependsOn(fetchPrebuiltNativeLibs) }
 }

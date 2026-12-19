@@ -453,6 +453,38 @@ final class MathSdk {
     }
   }
 
+  String equivalent({
+    required String expressionA,
+    required String expressionB,
+    required String variable,
+  }) {
+    final nativeA = expressionA.toNativeChar();
+    final nativeB = expressionB.toNativeChar();
+    final nativeVariable = variable.toNativeChar();
+    final resultOut = calloc<Pointer<Char>>();
+    final errorOut = calloc<Pointer<Char>>();
+
+    try {
+      final status = _bindings.math_sdk_equivalent(
+        nativeA,
+        nativeB,
+        nativeVariable,
+        resultOut,
+        errorOut,
+      );
+      _throwIfError(status, errorOut);
+      return resultOut.value.readDartString();
+    } finally {
+      _bindings.math_sdk_free_string(resultOut.value);
+      _bindings.math_sdk_free_string(errorOut.value);
+      calloc.free(nativeA);
+      calloc.free(nativeB);
+      calloc.free(nativeVariable);
+      calloc.free(resultOut);
+      calloc.free(errorOut);
+    }
+  }
+
   /// [substitute], plus a JSON trace of the steps taken.
   ///
   /// Every `*Steps` method returns exactly what its plain counterpart

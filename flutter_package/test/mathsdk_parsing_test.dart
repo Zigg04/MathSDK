@@ -182,11 +182,14 @@ void main() {
         'simplify',
         'divide_both_sides',
         'simplify',
+        'verify_solution',
       ]);
       expect(steps.first.operand, '4');
       expect(steps[2].operand, '2');
       expect(steps[1].operand, isNull);
-      expect(steps.last.after, 'x = 4');
+      expect(steps[3].after, 'x = 4');
+      expect(steps.last.before, '2*4 + 4 = 12');
+      expect(steps.last.after, '12 = 12');
     });
 
     test('solve system shows Cramer rule', () {

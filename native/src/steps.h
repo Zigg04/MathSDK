@@ -4,6 +4,11 @@
 #include <string>
 #include <vector>
 
+#ifndef BOOST_ALL_NO_LIB
+#define BOOST_ALL_NO_LIB
+#endif
+#include <boost/json.hpp>
+
 #include <symengine/basic.h>
 #include <symengine/matrix.h>
 #include <symengine/sets.h>
@@ -38,9 +43,12 @@ public:
         const std::string &after,
         const std::string &operand
     );
+    void set_parts(std::size_t step, std::vector<std::size_t> parts);
+    void set_data(std::size_t step, boost::json::object data);
     void append(const StepTrace &other);
     void clear();
     bool empty() const;
+    std::size_t size() const;
     std::string to_json() const;
 
 private:
@@ -49,11 +57,16 @@ private:
         std::string before;
         std::string after;
         std::string operand;
+        std::vector<std::size_t> parts;
+        boost::json::object data;
     };
     std::vector<Step> steps_;
 };
 
+Expr parse(const std::string &text);
 std::string str(const Expr &expr);
+bool split_square(const Expr &radicand, long long &outside, long long &inside);
+bool perfect_power(const Expr &value, long long &base, int &exponent);
 std::string canonical(const std::string &expression);
 bool same_text(const std::string &a, const std::string &b);
 bool equivalent(const Expr &a, const Expr &b);
@@ -94,6 +107,10 @@ void trace_series(
     const std::string &result,
     StepTrace &trace
 );
+
+void sort_values(std::vector<Expr> &values);
+bool excluded_values(const Expr &expr, const Var &x, std::vector<Expr> &values);
+bool binomial_roots(const Expr &poly, const Var &x, std::vector<Expr> &roots);
 
 int polynomial_degree(const Expr &poly, const Var &x);
 std::vector<Expr> distinct_roots(const std::vector<Expr> &roots);

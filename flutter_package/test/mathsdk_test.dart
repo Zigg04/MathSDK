@@ -109,6 +109,39 @@ void main() {
     );
   });
 
+  test('equivalence compares values and where each side is defined', () {
+    final simplified = sdk.equivalence(
+      expressionA: '(x^2 - 1)/(x - 1)',
+      expressionB: 'x + 1',
+      variable: 'x',
+    );
+    expect(simplified.equivalent, isTrue);
+    expect(simplified.differAt, ['1']);
+
+    final wrong = sdk.equivalence(
+      expressionA: '(x + 1)^2',
+      expressionB: 'x^2 + 1',
+      variable: 'x',
+    );
+    expect(wrong.equivalent, isFalse);
+    expect(wrong.differAt, isEmpty);
+
+    expect(
+      () => sdk.equivalent(
+        expressionA: 'sin(x)^2 + cos(x)^2',
+        expressionB: '1',
+        variable: 'x',
+      ),
+      throwsA(
+        isA<MathSdkException>().having(
+          (e) => e.status,
+          'status',
+          MathSdkStatus.MATHSDK_STATUS_NOT_IMPLEMENTED,
+        ),
+      ),
+    );
+  });
+
   test('odeSolveSeparable', () {
     expect(
       sdk.odeSolveSeparable(
