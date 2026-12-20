@@ -2,51 +2,10 @@
 
 All notable changes to MathSDK are documented in this file.
 
-## [0.4.0] - 2026-12-19
-
-### Added
-
-- `math_sdk_equivalent`: compares two expressions in a variable and writes
-  `{"equivalent": bool, "differ_at": [...]}`. `equivalent` means they take
-  the same value wherever both are defined; `differ_at` lists the values
-  where only one is defined, so `(x**2 - 1)/(x - 1)` against `x + 1` is
-  equivalent but differs at `1`. Equivalence is proved symbolically and a
-  difference is confirmed numerically, so an identity SymEngine cannot apply
-  (`sin(x)**2 + cos(x)**2` against `1`) is `MATHSDK_STATUS_NOT_IMPLEMENTED`,
-  never a wrong "different". Only denominators restrict the domain.
-- `docs/SYNTAX.md`: the syntax of expressions, results and step strings, and
-  the parser's pitfalls (`x(x+1)` is a function call, unknown names such as
-  `sen(x)` are accepted as undefined functions).
-- `math_sdk_solve_steps` checks each real root at the end of the trace
-  with a `verify_solution` step: it substitutes the root into the equation
-  and shows both sides agree (`2*4 + 3 = 11` → `11 = 11`). Complex roots
-  are not checked, and an equation that is already solved (`x = 5`) keeps
-  its single `identity` step.
-- `math_sdk_solve_steps` starts an equation with `x` in a denominator with a
-  `domain_restriction` step listing the values that make a denominator zero,
-  in increasing order (`x/(x - 2) = 3` → `x != 2`). Steps can now contain
-  `lhs != rhs`.
+## [0.4.1] - 2026-12-19
 
 ### Changed
 
-- Results and steps write polynomials the way they are written by hand:
-  highest power first, constant last. `12*x + 3*x - 4` evaluates to
-  `15*x - 4` instead of `-4 + 15*x`, and `math_sdk_integral` of `2*x + 3`
-  is `x**2 + 3*x + C` instead of `3*x + x**2 + C`. Sums that are not
-  polynomials keep SymEngine's order, e.g. `1 - 2*sqrt(2)` or
-  `2*x*sin(x) + x**2*cos(x)`.
-- Square roots of integers come out with their square factors taken out:
-  `sqrt(72)` is `6*sqrt(2)`, and the roots of `x**2 - 2*x - 7 = 0` are
-  `1 - 2*sqrt(2)` and `1 + 2*sqrt(2)` instead of `1 + (-1/2)*sqrt(32)`.
-  `math_sdk_evaluate_steps` shows it in two steps: `factor_radicand`
-  (`sqrt(72)` → `sqrt(36*2)`) and `extract_square_factor` (→ `6*sqrt(2)`).
-- `math_sdk_solve_steps` adds a `no_real_roots` step, such as `sqrt(-16)` →
-  `4*I`, when the discriminant or the value of `x**2` is negative, so a
-  client can say the equation has no real solution. The result still lists
-  the complex roots.
-- `math_sdk_series` writes the expansion in increasing powers of `x - a`,
-  the same way its trace does:
-  `exp(2) + exp(2)*(x - 2) + (1/2)*exp(2)*(x - 2)**2 + O((x - 2)**3)`.
 - `math_sdk_integral` writes the antiderivative of `1/u` as `log(abs(u))`,
   valid on both sides of the zero of `u`: `1/x` is `log(abs(x)) + C`,
   `tan(x)` is `-log(abs(cos(x))) + C`, and `math_sdk_ode_solve_separable`
@@ -71,27 +30,6 @@ All notable changes to MathSDK are documented in this file.
 
 ### Fixed
 
-- The Flutter package's Android build failed with Android Gradle Plugin 9
-  (`DefaultAndroidLibrarySourceSet_Decorated cannot be cast`), which Flutter
-  3.50 requires. The prebuilt `libmathsdk.so` is now added to each variant
-  through `androidComponents` instead of `sourceSets`.
-- `math_sdk_integral` integrates `1/(a + b*x**2)` with `a, b > 0` as an
-  arctangent (`inverse_trig_rule`): `1/(1 + x**2)` → `atan(x) + C`. 0.2.0
-  listed `1/(1+x^2)` as covered, but it returned
-  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
-- `math_sdk_evaluate_steps` and `math_sdk_substitute_steps` no longer report
-  a step that only reorders a subtraction, such as `15*x - 4` → `-4 + 15*x`
-  labelled `subtract`.
-- `math_sdk_series` around a point other than `0` wrote its `O` term without
-  parentheses: `O(-2 + x**3)` instead of `O((x - 2)**3)`.
-- `math_sdk_solve_steps` fell back to a single `solve` step when its own
-  roots and SymEngine's differed only in how a square root was written,
-  such as `(1/2)*sqrt(8)` and `sqrt(2)` for `1/(x**2 - 1) = 1`.
-- The `quadratic_formula` step ends on simplified roots: `x = 1 - 2*sqrt(2)`
-  instead of `x = (1/2)*(2 - 4*sqrt(2))`.
-- A build directory kept reporting the previous version after
-  `flutter_package/pubspec.yaml` was bumped, until CMake was configured
-  again by hand. Changing the pubspec now reconfigures the build.
 - `math_sdk_solve_linear_system` solved a system that is not linear as if it
   were: `sin(x) + y = 1; x - y = 0` returned `x = -(-1 + sin(x))`, and
   `x*y = 1` was `MATHSDK_STATUS_INTERNAL_ERROR`. An equation that is not
@@ -155,6 +93,76 @@ All notable changes to MathSDK are documented in this file.
 - A definite integral of `1/x` over negative values went through complex
   logarithms: from `-2` to `-1` it was `-(log(2) + I*pi) + I*pi`. It is now
   `-log(2)`.
+
+## [0.4.0] - 2026-12-19
+
+### Added
+
+- `math_sdk_equivalent`: compares two expressions in a variable and writes
+  `{"equivalent": bool, "differ_at": [...]}`. `equivalent` means they take
+  the same value wherever both are defined; `differ_at` lists the values
+  where only one is defined, so `(x**2 - 1)/(x - 1)` against `x + 1` is
+  equivalent but differs at `1`. Equivalence is proved symbolically and a
+  difference is confirmed numerically, so an identity SymEngine cannot apply
+  (`sin(x)**2 + cos(x)**2` against `1`) is `MATHSDK_STATUS_NOT_IMPLEMENTED`,
+  never a wrong "different". Only denominators restrict the domain.
+- `docs/SYNTAX.md`: the syntax of expressions, results and step strings, and
+  the parser's pitfalls (`x(x+1)` is a function call, unknown names such as
+  `sen(x)` are accepted as undefined functions).
+- `math_sdk_solve_steps` checks each real root at the end of the trace
+  with a `verify_solution` step: it substitutes the root into the equation
+  and shows both sides agree (`2*4 + 3 = 11` → `11 = 11`). Complex roots
+  are not checked, and an equation that is already solved (`x = 5`) keeps
+  its single `identity` step.
+- `math_sdk_solve_steps` starts an equation with `x` in a denominator with a
+  `domain_restriction` step listing the values that make a denominator zero,
+  in increasing order (`x/(x - 2) = 3` → `x != 2`). Steps can now contain
+  `lhs != rhs`.
+
+### Changed
+
+- Results and steps write polynomials the way they are written by hand:
+  highest power first, constant last. `12*x + 3*x - 4` evaluates to
+  `15*x - 4` instead of `-4 + 15*x`, and `math_sdk_integral` of `2*x + 3`
+  is `x**2 + 3*x + C` instead of `3*x + x**2 + C`. Sums that are not
+  polynomials keep SymEngine's order, e.g. `1 - 2*sqrt(2)` or
+  `2*x*sin(x) + x**2*cos(x)`.
+- Square roots of integers come out with their square factors taken out:
+  `sqrt(72)` is `6*sqrt(2)`, and the roots of `x**2 - 2*x - 7 = 0` are
+  `1 - 2*sqrt(2)` and `1 + 2*sqrt(2)` instead of `1 + (-1/2)*sqrt(32)`.
+  `math_sdk_evaluate_steps` shows it in two steps: `factor_radicand`
+  (`sqrt(72)` → `sqrt(36*2)`) and `extract_square_factor` (→ `6*sqrt(2)`).
+- `math_sdk_solve_steps` adds a `no_real_roots` step, such as `sqrt(-16)` →
+  `4*I`, when the discriminant or the value of `x**2` is negative, so a
+  client can say the equation has no real solution. The result still lists
+  the complex roots.
+- `math_sdk_series` writes the expansion in increasing powers of `x - a`,
+  the same way its trace does:
+  `exp(2) + exp(2)*(x - 2) + (1/2)*exp(2)*(x - 2)**2 + O((x - 2)**3)`.
+
+### Fixed
+
+- The Flutter package's Android build failed with Android Gradle Plugin 9
+  (`DefaultAndroidLibrarySourceSet_Decorated cannot be cast`), which Flutter
+  3.50 requires. The prebuilt `libmathsdk.so` is now added to each variant
+  through `androidComponents` instead of `sourceSets`.
+- `math_sdk_integral` integrates `1/(a + b*x**2)` with `a, b > 0` as an
+  arctangent (`inverse_trig_rule`): `1/(1 + x**2)` → `atan(x) + C`. 0.2.0
+  listed `1/(1+x^2)` as covered, but it returned
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- `math_sdk_evaluate_steps` and `math_sdk_substitute_steps` no longer report
+  a step that only reorders a subtraction, such as `15*x - 4` → `-4 + 15*x`
+  labelled `subtract`.
+- `math_sdk_series` around a point other than `0` wrote its `O` term without
+  parentheses: `O(-2 + x**3)` instead of `O((x - 2)**3)`.
+- `math_sdk_solve_steps` fell back to a single `solve` step when its own
+  roots and SymEngine's differed only in how a square root was written,
+  such as `(1/2)*sqrt(8)` and `sqrt(2)` for `1/(x**2 - 1) = 1`.
+- The `quadratic_formula` step ends on simplified roots: `x = 1 - 2*sqrt(2)`
+  instead of `x = (1/2)*(2 - 4*sqrt(2))`.
+- A build directory kept reporting the previous version after
+  `flutter_package/pubspec.yaml` was bumped, until CMake was configured
+  again by hand. Changing the pubspec now reconfigures the build.
 
 ## [0.3.2] - 2026-11-01
 

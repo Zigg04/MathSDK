@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.4.1
+
+Corrections: 0.4.0 could return a wrong result as if it were right, or
+crash the app. Results and status codes change only where they were wrong.
+
+- **Fixed: `integral` of `x**2/(x + 1)`, `x*log(x + 1)` and similar crashed
+  the app** with a native stack overflow. They now throw `MathSdkException`
+  with `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- **Fixed: wrong definite integrals.** `integral` from `0` to `2` of
+  `tan(x)` returned `-log(-cos(2))` across the pole at `pi/2`, and `sqrt(x)`
+  from `-1` to `1` returned `2/3 + 2/3*I`. A definite integral across a
+  pole, at a bound that is a pole, or where the integrand is not real now
+  throws with `MATHSDK_STATUS_DOMAIN_ERROR` (`1/x` from `0` to `1` threw
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`). Every definite value is also checked by
+  numerical integration; one that cannot be confirmed throws
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- **`integral` accepts bounds in either order and equal bounds:** `x^2` from
+  `1` to `0` is `-1/3`, from `1` to `1` is `0`. Both threw
+  `MATHSDK_STATUS_INVALID_ARGUMENT`.
+- **The antiderivative of `1/u` is `log(abs(u))`:** `1/x` gives
+  `log(abs(x)) + C`, `tan(x)` gives `-log(abs(cos(x))) + C`, and
+  `odeSolveSeparable` of `x*y` gives `log(abs(y)) = (1/2)*x**2 + C`. `abs`
+  is left out when `u` is always positive: `x/(x^2 + 1)` gives
+  `(1/2)*log(x**2 + 1) + C`. Over negative values, `1/x` from `-2` to `-1`
+  is `-log(2)` instead of `-(log(2) + I*pi) + I*pi`.
+- **Fixed: `solveLinearSystem` solved non-linear systems as if they were
+  linear** (`sin(x) + y = 1; x - y = 0` returned `x = -(-1 + sin(x))`). It
+  now throws with `MATHSDK_STATUS_NOT_IMPLEMENTED`. A matrix whose
+  determinant is zero only after expanding, such as
+  `[[1 + sqrt(2), 1], [3 + 2*sqrt(2), 1 + sqrt(2)]]`, is now singular:
+  `matrixOp` no longer inverts it, and its determinant is `0`.
+- **Fixed: `series` dropped negative powers:** `1/x + x` was
+  `x + O(x**3)`; it is now `x**(-1) + x + O(x**3)`.
+- **Fixed limits:** `1/x**8 + 1` at `0` now tends to `oo`, and a two-sided
+  limit that tends to `oo` on one side and `-oo` on the other, such as `1/x`
+  at `0`, throws with `MATHSDK_STATUS_DOMAIN_ERROR` because it does not
+  exist (it threw `MATHSDK_STATUS_NOT_IMPLEMENTED`).
+- **Fixed: `evaluateNumeric` returned `NaN`** for an expression without a
+  real value, such as `asin(2)`. It now throws with
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`, like `sqrt(-4)`.
+- **Odd roots of negative numbers are real everywhere:** `substitute` of
+  `x**(1/3)` at `-8` is `-2` (it was `2*(-1)**(1/3)`), and so are integrals
+  evaluated at their bounds. `abs` of a constant with a known sign is
+  resolved: `abs(-pi)` is `pi`.
+- **Fixed: `solve` and `equivalent` lost denominators that cancel while
+  parsing.** `x**2/x = 0` returned `["0"]`, where the equation is
+  undefined; it now has no solution, and `solveSteps` adds `x != 0`.
+  `(x*(x + 1))/x` against `x + 1` now differs at `0`. Write products with
+  `*` (`2*x`, not `2x`) for this to work.
+- `integral` with a bound that is not a number, such as `a`, throws with
+  `MATHSDK_STATUS_NOT_IMPLEMENTED` instead of
+  `MATHSDK_STATUS_INTERNAL_ERROR`, and definite integrals such as
+  `1/(x*log(x))` from `2` to `3` or `1/sqrt(1 - x)` from `0` to `1`, which
+  threw `MATHSDK_STATUS_INTERNAL_ERROR`, are now computed.
+
 ## 0.4.0
 
 - **Fixed: the Android build failed with Android Gradle Plugin 9**
