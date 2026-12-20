@@ -150,7 +150,7 @@ void main() {
         xVariable: 'x',
         yVariable: 'y',
       ),
-      'log(y) = (1/2)*x**2 + C',
+      'log(abs(y)) = (1/2)*x**2 + C',
     );
   });
 

@@ -555,10 +555,16 @@ bool is_real(const Expr &value)
     return true;
 }
 
-void trace_domain(const std::string &equation, const Expr &zero_form, const Var &x, StepTrace &trace)
+void trace_domain(
+    const std::string &equation,
+    const std::string &typed,
+    const Expr &zero_form,
+    const Var &x,
+    StepTrace &trace
+)
 {
     std::vector<Expr> excluded;
-    if (!excluded_values(zero_form, x, excluded)) {
+    if (!excluded_values(zero_form, typed, x, excluded)) {
         return;
     }
     std::string restriction;
@@ -614,24 +620,29 @@ void sort_values(std::vector<Expr> &values)
     }
 }
 
-bool excluded_values(const Expr &expr, const Var &x, std::vector<Expr> &values)
+bool excluded_values(const Expr &expr, const std::string &typed, const Var &x, std::vector<Expr> &values)
 {
     values.clear();
     Expr numerator;
     Expr denominator;
     SymEngine::as_numer_denom(expr, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
-    if (!SymEngine::has_symbol(*denominator, *x)) {
-        return true;
-    }
-    const auto solved = SymEngine::solve(denominator, x);
-    if (!SymEngine::is_a<SymEngine::FiniteSet>(*solved)) {
-        return false;
-    }
-    for (const auto &value : solved->get_args()) {
-        if (is_real(value)) {
-            values.push_back(value);
+    auto denominators = typed_denominators(typed);
+    denominators.push_back(denominator);
+    for (const auto &each : denominators) {
+        if (!SymEngine::has_symbol(*each, *x)) {
+            continue;
+        }
+        const auto solved = SymEngine::solve(each, x);
+        if (!SymEngine::is_a<SymEngine::FiniteSet>(*solved)) {
+            return false;
+        }
+        for (const auto &value : solved->get_args()) {
+            if (is_real(value)) {
+                values.push_back(value);
+            }
         }
     }
+    values = distinct_roots(values);
     sort_values(values);
     return true;
 }
@@ -693,7 +704,7 @@ void trace_solve(
         ? Expr(SymEngine::zero)
         : mathsdk::parse(equation.substr(equals + 1));
 
-    trace_domain(str(lhs) + " = " + str(rhs), zero_form, x, trace);
+    trace_domain(str(lhs) + " = " + str(rhs), equation, zero_form, x, trace);
 
     if (SymEngine::is_polynomial(*zero_form, SymEngine::set_basic{x})) {
         const auto expanded_lhs = SymEngine::expand(lhs);

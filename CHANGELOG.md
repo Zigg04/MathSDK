@@ -47,6 +47,27 @@ All notable changes to MathSDK are documented in this file.
 - `math_sdk_series` writes the expansion in increasing powers of `x - a`,
   the same way its trace does:
   `exp(2) + exp(2)*(x - 2) + (1/2)*exp(2)*(x - 2)**2 + O((x - 2)**3)`.
+- `math_sdk_integral` writes the antiderivative of `1/u` as `log(abs(u))`,
+  valid on both sides of the zero of `u`: `1/x` is `log(abs(x)) + C`,
+  `tan(x)` is `-log(abs(cos(x))) + C`, and `math_sdk_ode_solve_separable`
+  of `x*y` is `log(abs(y)) = (1/2)*x**2 + C`. `abs` is left out when `u` is
+  a polynomial in even powers of `x` with positive coefficients:
+  `x/(x**2 + 1)` is `(1/2)*log(x**2 + 1) + C`. `log(abs(u))` with `u`
+  linear can be integrated too.
+- `math_sdk_integral` accepts bounds in either order and equal bounds:
+  `x**2` from `1` to `0` is `-1/3`, and from `1` to `1` is `0`. It was
+  `MATHSDK_STATUS_INVALID_ARGUMENT`.
+- A definite integral that does not exist is now
+  `MATHSDK_STATUS_DOMAIN_ERROR`: when the integrand has a pole in the
+  interval or at a bound (a zero of a polynomial denominator, or of `tan`,
+  `sec`, `csc` or `cot` with a linear argument), so `1/x` from `0` to `1`,
+  which was `MATHSDK_STATUS_NOT_IMPLEMENTED`; or when it is not real on part
+  of the interval. A bound that is not finite, a domain that depends on a
+  parameter, and a value that numerical integration does not confirm are
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- `abs` of a constant whose sign is known is resolved: `abs(-pi)` is `pi`,
+  `log(abs(x))` at `-E` is `1`, and the integral of `tan(x)` from `0` to `1`
+  is `-log(cos(1))`.
 
 ### Fixed
 
@@ -71,6 +92,69 @@ All notable changes to MathSDK are documented in this file.
 - A build directory kept reporting the previous version after
   `flutter_package/pubspec.yaml` was bumped, until CMake was configured
   again by hand. Changing the pubspec now reconfigures the build.
+- `math_sdk_solve_linear_system` solved a system that is not linear as if it
+  were: `sin(x) + y = 1; x - y = 0` returned `x = -(-1 + sin(x))`, and
+  `x*y = 1` was `MATHSDK_STATUS_INTERNAL_ERROR`. An equation that is not
+  linear in the variables is now `MATHSDK_STATUS_NOT_IMPLEMENTED`. Symbols
+  that are not variables are still accepted as parameters.
+- A determinant that is zero only after expanding, such as that of
+  `[[1 + sqrt(2), 1], [3 + 2*sqrt(2), 1 + sqrt(2)]]`, was taken as nonzero:
+  `math_sdk_matrix_op` returned an inverse of that singular matrix,
+  `math_sdk_solve_linear_system` a solution of a system without one, and
+  `determinant` the unreduced `-(3 + 2*sqrt(2)) + (1 + sqrt(2))**2`. Such a
+  matrix is now singular, and its determinant is `0`.
+- `math_sdk_series` dropped the terms with negative powers of a Laurent
+  series: `1/x + x` was `x + O(x**3)`. It now writes them first:
+  `x**(-1) + x + O(x**3)`.
+- `math_sdk_limit` read a pole of order higher than 6 as its next term:
+  `1/x**8 + 1` at `0` was found to tend to `1` and then rejected as
+  unconfirmed. It now tends to `oo`, and the `series_expansion` step shows
+  the `h**(-8)` term.
+- A two-sided limit that tends to `oo` on one side and `-oo` on the other,
+  such as `1/x` at `0`, is now `MATHSDK_STATUS_DOMAIN_ERROR`, since the limit
+  does not exist, instead of `MATHSDK_STATUS_NOT_IMPLEMENTED`. A leading
+  term whose sign depends on a parameter, as in `a/x`, is
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- `math_sdk_evaluate_numeric` returned `MATHSDK_STATUS_OK` with `NaN` for an
+  expression without a real value, such as `asin(2)`. It is now
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`, like `sqrt(-4)` and `log(-1)`.
+- `math_sdk_integral` with a bound that is not a number, such as `a`, was
+  `MATHSDK_STATUS_INTERNAL_ERROR`. It is now
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- An odd root of a negative number was the real root only when typed:
+  `math_sdk_evaluate` of `(-8)**(1/3)` was `-2`, but
+  `math_sdk_substitute` of `x**(1/3)` at `-8` was `2*(-1)**(1/3)`, and the
+  integral of `x**(1/3)` from `-8` to `0` was `12*(-1)**(1/3)`. Substituting
+  a value and evaluating an integral at its bounds now take the real root
+  too (`-2` and `-12`), and so do the numeric checks behind
+  `math_sdk_limit`, `math_sdk_integral` and `math_sdk_equivalent`. An even
+  root stays complex: `sqrt(-4)` is `2*I`.
+- SymEngine cancels while parsing, so `math_sdk_solve` solved `x**2/x = 0`
+  as `x = 0` and returned `["0"]`, where the equation is undefined, and
+  `math_sdk_equivalent` found no value where `(x*(x + 1))/x` and `x + 1`
+  differ. Both now also read the denominators of the typed text: the
+  equation has no solution, its trace adds `x != 0` and discards `x = 0`,
+  and the expressions differ at `0`. A text with an implicit product such
+  as `2x` keeps only the denominators left after parsing.
+- `math_sdk_integral` returned wrong definite integrals over an interval
+  where the integrand has a pole or is not real: `tan(x)` from `0` to `2`
+  was `-log(-cos(2))` across the pole at `pi/2`, `sqrt(x)` from `-1` to `1`
+  was `2/3 + 2/3*I`, and `log(x + 1)` from `-1` to `1` was
+  `nan + 2*log(2)`. These are now `MATHSDK_STATUS_DOMAIN_ERROR`, or
+  `MATHSDK_STATUS_NOT_IMPLEMENTED` when the value cannot be confirmed, and
+  every definite integral is checked against numerical integration
+  (Boost.Math `tanh_sinh`, with Gauss-Kronrod for oscillating integrands).
+- A definite integral whose denominator is not a polynomial, such as
+  `1/(x*log(x))` from `2` to `3` or `1/sqrt(1 - x)` from `0` to `1`, was
+  `MATHSDK_STATUS_INTERNAL_ERROR`. It is now computed, and so is an
+  integrable singularity inside the interval: `x**(-2/3)` from `-1` to `1`
+  is `6`.
+- `math_sdk_integral` of `x**2/(x + 1)`, `x*log(x + 1)` and similar crashed
+  the process with a stack overflow: integration by parts kept leading back
+  to the same integral. It is now `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- A definite integral of `1/x` over negative values went through complex
+  logarithms: from `-2` to `-1` it was `-(log(2) + I*pi) + I*pi`. It is now
+  `-log(2)`.
 
 ## [0.3.2] - 2026-11-01
 

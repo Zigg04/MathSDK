@@ -744,6 +744,10 @@ int main()
     math_sdk_free_string(steps_null_check_error);
 
     expect_substitute("x^2 + 2*x + 1", "x", "3", "16");
+    expect_substitute("x**(1/3)", "x", "-8", "-2");
+    expect_substitute("log(abs(x))", "x", "-E", "1");
+    expect_substitute("x**(2/3) + 1", "x", "-8", "5");
+    expect_substitute("sqrt(x)", "x", "-4", "2*I");
     {
         char *substituted = nullptr;
         char *canonical = nullptr;
@@ -770,6 +774,8 @@ int main()
     expect_numeric_error("2 +", MATHSDK_STATUS_PARSE_ERROR);
     expect_numeric_error("1/0", MATHSDK_STATUS_DIVISION_BY_ZERO);
     expect_numeric_error("x + 1", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_numeric_error("asin(2)", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_numeric_error("acos(3)", MATHSDK_STATUS_NOT_IMPLEMENTED);
 
     {
         char *derived = nullptr;
@@ -809,13 +815,24 @@ int main()
     expect_linear_system_error("x + y = 1;x + y = 2", "x,y", MATHSDK_STATUS_NOT_IMPLEMENTED);
     expect_linear_system_error("x + y = 1", "x,y", MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_linear_system_error("", "x", MATHSDK_STATUS_INVALID_ARGUMENT);
+    expect_linear_system_error("sin(x) + y = 1;x - y = 0", "x,y", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_linear_system_error("x*y = 1;x + y = 2", "x,y", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_linear_system_error("x**2 + y = 3;x - y = 1", "x,y", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_linear_system_error(
+        "(1 + sqrt(2))*x + y = 1;(3 + 2*sqrt(2))*x + (1 + sqrt(2))*y = 2",
+        "x,y",
+        MATHSDK_STATUS_NOT_IMPLEMENTED
+    );
+    expect_linear_system_contains("a*x + y = 1;x - y = 0", "x,y", {"\"x\":", "a"});
 
     expect_limit("x + 1", "x", "2", 0, "3");
     expect_limit("sin(x)/x", "x", "0", 0, "1");
     expect_limit("1/x^2", "x", "0", 0, "oo");
     expect_limit("1/x", "x", "0", 1, "oo");
     expect_limit("1/x", "x", "0", -1, "-oo");
-    expect_limit_error("1/x", "x", "0", 0, MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_limit_error("1/x", "x", "0", 0, MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_limit("1/x**8 + 1", "x", "0", 0, "oo");
+    expect_limit("-1/x**7", "x", "0", 1, "-oo");
     expect_limit_error("x", "2", "0", 0, MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_limit_error("", "x", "0", 0, MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_limit_error("x", "x", "0", 2, MATHSDK_STATUS_INVALID_ARGUMENT);
@@ -825,18 +842,59 @@ int main()
     expect_integral("cos(2*x)", "x", nullptr, nullptr, "(1/2)*sin(2*x) + C");
     expect_integral("x^2", "x", "0", "3", "9");
     expect_integral("1/x", "x", "1", "2", "log(2)");
-    expect_integral_error("1/x^2", "x", "-1", "1", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_integral("1/x", "x", nullptr, nullptr, "log(abs(x)) + C");
+    expect_integral("1/x", "x", "-2", "-1", "-log(2)");
+    expect_integral("1/(1 - x)", "x", "2", "3", "-log(2)");
+    expect_integral("1/x", "x", "1", "E", "1");
+    expect_integral("tan(x)", "x", "0", "1", "-log(cos(1))");
+    expect_integral("x/(x**2 + 1)", "x", nullptr, nullptr, "(1/2)*log(x**2 + 1) + C");
+    expect_integral("1/(2*x + 3)", "x", nullptr, nullptr, "(1/2)*log(abs(2*x + 3)) + C");
+    expect_integral("tan(x)", "x", nullptr, nullptr, "-log(abs(cos(x))) + C");
+    expect_integral("x**(1/3)", "x", "-8", "0", "-12");
+    expect_integral("x^2", "x", "1", "0", "-1/3");
+    expect_integral("x^2", "x", "1", "1", "0");
+    expect_integral("1/sqrt(x)", "x", "0", "1", "2");
+    expect_integral("x**(1/3)", "x", "-1", "8", "45/4");
+    expect_integral("tan(x)", "x", "2", "4", "log(-cos(2)) - log(-cos(4))");
+    expect_integral("a*x", "x", "0", "1", "(1/2)*a");
+    expect_integral("cos(1000*x)", "x", "0", "3", "(1/1000)*sin(3000)");
+    expect_integral("x**(-2/3)", "x", "-1", "1", "6");
+    expect_integral("1/sqrt(1 - x)", "x", "0", "1", "2");
+    expect_integral("1/(x*log(x))", "x", "2", "3", "-log(log(2)) + log(log(3))");
+    expect_integral_error("log(x + 1)", "x", "-1", "1", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_integral_error("tan(x)", "x", "0", "2", MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_integral_error("tan(2*x + 1)", "x", "0", "1", MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_integral_error("sqrt(x)", "x", "-1", "1", MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_integral_error("x*sqrt(1 - x**2)", "x", "-2", "1", MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_integral_error("x*sqrt(x**2 - 1/1000000)", "x", "-2", "3", MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_integral_error("log(x)", "x", "-1", "1", MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_integral_error("1/(2*x + 1)", "x", "-1", "0", MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_integral_error("1/(x - 2)**2", "x", "0", "2", MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_integral_error("1/x", "x", "0", "0", MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_integral_error("1/(x - a)", "x", "0", "1", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_integral_error("1/(x*log(x))", "x", "1/2", "2", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_integral_error("cos(x)/sin(x)", "x", "-1", "2", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_integral_error("exp(-x)", "x", "0", "oo", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_integral_error("1/x^2", "x", "-1", "1", MATHSDK_STATUS_DOMAIN_ERROR);
     expect_integral_error("1/(x-5)", "x", "0", nullptr, MATHSDK_STATUS_INVALID_ARGUMENT);
-    expect_integral_error("1/x", "x", "0", "1", MATHSDK_STATUS_NOT_IMPLEMENTED);
-    expect_integral_error("1/x", "x", "-1", "1", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_integral_error("1/x", "x", "0", "1", MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_integral_error("1/x", "x", "-1", "1", MATHSDK_STATUS_DOMAIN_ERROR);
     expect_integral_error("exp(x**2)", "x", nullptr, nullptr, MATHSDK_STATUS_NOT_IMPLEMENTED);
     expect_integral_error("sin(x)/x", "x", nullptr, nullptr, MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_integral_error("x**2/(x + 1)", "x", nullptr, nullptr, MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_integral_error("x*log(x + 1)", "x", nullptr, nullptr, MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_integral("x**8*exp(x)", "x", "0", "1", "-40320 + 14833*E");
+    expect_antiderivative("x*log(abs(x))", "(1/2)*x**2*log(abs(x)) - (1/4)*x**2");
     expect_integral_error("", "x", nullptr, nullptr, MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_integral_error("x^2", "2", nullptr, nullptr, MATHSDK_STATUS_INVALID_ARGUMENT);
+    expect_integral_error("exp(x)", "x", "0", "a", MATHSDK_STATUS_NOT_IMPLEMENTED);
 
     expect_series_contains("sin(x)", "x", "0", 4, {"x", "x**3"});
     expect_series_contains("1/(1-x)", "x", "0", 3, {"1", "x", "x**2"});
     expect_series_contains("x^2 + 1", "x", "0", 3, {"x**2", "1"});
+    expect_series_contains("1/x + x", "x", "0", 3, {"x**(-1) + x + O(x**3)"});
+    expect_series_contains("cos(x)/x", "x", "0", 4, {"x**(-1) + (-1/2)*x + (1/24)*x**3 + O(x**4)"});
+    expect_series_contains("1/(x - 2)", "x", "2", 2, {"(x - 2)**(-1) + O((x - 2)**2)"});
     expect_series_error("x", "2", "0", 3, MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_series_error("x", "x", "0", 0, MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_series_error("x", "x", "0", 21, MATHSDK_STATUS_INVALID_ARGUMENT);
@@ -846,6 +904,8 @@ int main()
     expect_matrix("transpose", "2;2;1,2,3,4", nullptr, "2;2;1,3,2,4");
     expect_matrix("add", "2;2;1,2,3,4", "2;2;5,6,7,8", "2;2;6,8,10,12");
     expect_matrix("multiply", "2;2;1,0,0,1", "2;2;5,6,7,8", "2;2;5,6,7,8");
+    expect_matrix("determinant", "2;2;1+sqrt(2),1,3+2*sqrt(2),1+sqrt(2)", nullptr, "0");
+    expect_matrix_error("inverse", "2;2;1+sqrt(2),1,3+2*sqrt(2),1+sqrt(2)", nullptr, MATHSDK_STATUS_NOT_IMPLEMENTED);
     {
         char *inverse = nullptr;
         char *error = nullptr;
@@ -877,7 +937,7 @@ int main()
     );
     expect_matrix_error("determinant", "abc;2;1,2,3,4", nullptr, MATHSDK_STATUS_INVALID_ARGUMENT);
 
-    expect_ode("x", "y", "x", "y", "log(y) = (1/2)*x**2 + C");
+    expect_ode("x", "y", "x", "y", "log(abs(y)) = (1/2)*x**2 + C");
     expect_ode("x", "1", "x", "y", "y = (1/2)*x**2 + C");
     expect_ode_error("exp(x**2)", "1", "x", "y", MATHSDK_STATUS_NOT_IMPLEMENTED);
     expect_ode_error("x", "0", "x", "y", MATHSDK_STATUS_DIVISION_BY_ZERO);
@@ -1079,7 +1139,7 @@ int main()
     }, "2;1;17,39", {"multiply_rows_by_columns"});
     expect_trace("ode", [](char **r, char **s, char **e) {
         return math_sdk_ode_solve_separable_steps("x", "y", "x", "y", r, s, e);
-    }, "log(y) = (1/2)*x**2 + C", {"separate_variables", "log_rule", "power_rule", "integrate_both_sides"});
+    }, "log(abs(y)) = (1/2)*x**2 + C", {"separate_variables", "log_rule", "power_rule", "integrate_both_sides"});
     expect_trace("fallback outside the rule table", [](char **r, char **s, char **e) {
         return math_sdk_derivative_steps("abs(x)", "x", 1, r, s, e);
     }, "Derivative(abs(x), x)", {"differentiate"});
@@ -1114,6 +1174,16 @@ int main()
                 + series + "\""
             ) != std::string::npos,
             "series terms are written the same way in the trace and the result: " + series_trace
+        );
+        math_sdk_free_string(value);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+
+        math_sdk_limit_steps("1/x**8 + 1", "x", "0", 0, &value, &steps, &error);
+        const std::string pole_trace = steps == nullptr ? "" : steps;
+        check(
+            pole_trace.find("\"after\":\"h**(-8) + 1") != std::string::npos,
+            "the limit trace expands from the pole's own order: " + pole_trace
         );
         math_sdk_free_string(value);
         math_sdk_free_string(steps);
@@ -1266,6 +1336,15 @@ int main()
     expect_trace("domain before discarding a root", [](char **r, char **s, char **e) {
         return math_sdk_solve_steps("(x^2 - 1)/(x - 1) = 0", "x", r, s, e);
     }, "[\"-1\"]", {"domain_restriction", "clear_denominators", "discard_roots", "verify_solution"});
+    expect_trace("a denominator cancelled while parsing keeps its domain", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("x**2/x = 0", "x", r, s, e);
+    }, "[]", {"domain_restriction", "discard_roots"});
+    expect_trace("a negative power cancelled while parsing keeps its domain", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("x**2*x**(-1) = 0", "x", r, s, e);
+    }, "[]", {"domain_restriction", "discard_roots"});
+    expect_trace("a cancelled denominator on the right keeps its domain", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("2*x = x**2/x", "x", r, s, e);
+    }, "[]", {"domain_restriction", "discard_roots"});
     {
         char *roots = nullptr;
         char *steps = nullptr;
@@ -1421,16 +1500,18 @@ int main()
     }, "[\"2**(1/3)\",\"1/2*I*2**(1/3)*sqrt(3) + (-1/2)*2**(1/3)\",\"-1/2*I*2**(1/3)*sqrt(3) + (-1/2)*2**(1/3)\"]",
         {"add_both_sides", "nth_root_both_sides", "verify_solution"});
 
-    expect_antiderivative("1/(2*x + 1)", "(1/2)*log(2*x + 1)");
-    expect_antiderivative("1/(3 - x)", "-log(3 - x)");
-    expect_antiderivative("tan(x)", "-log(cos(x))");
-    expect_antiderivative("tan(2*x)", "(-1/2)*log(cos(2*x))");
+    expect_antiderivative("1/(2*x + 1)", "(1/2)*log(abs(2*x + 1))");
+    expect_antiderivative("1/(3 - x)", "-log(abs(3 - x))");
+    expect_antiderivative("tan(x)", "-log(abs(cos(x)))");
+    expect_antiderivative("tan(2*x)", "(-1/2)*log(abs(cos(2*x)))");
     expect_antiderivative("2*x*cos(x**2)", "sin(x**2)");
     expect_antiderivative("x*exp(x**2)", "(1/2)*exp(x**2)");
     expect_antiderivative("2*x/(x**2 + 1)", "log(x**2 + 1)");
     expect_antiderivative("x*(x**2 + 1)**3", "(1/8)*(x**2 + 1)**4");
     expect_antiderivative("cos(x)*sin(x)**2", "(1/3)*sin(x)**3");
-    expect_antiderivative("1/(x*log(x))", "log(log(x))");
+    expect_antiderivative("1/(x*log(x))", "log(abs(log(x)))");
+    expect_antiderivative("x/(x + 1)", "x + 1 - log(abs(x + 1))");
+    expect_antiderivative("log(abs(x))", "x*log(abs(x)) - x");
     expect_antiderivative("x*exp(x)", "x*exp(x) - exp(x)");
     expect_antiderivative("x*sin(x)", "sin(x) - x*cos(x)");
     expect_antiderivative("x**2*exp(x)", "x**2*exp(x) - 2*x*exp(x) + 2*exp(x)");
@@ -1470,6 +1551,8 @@ int main()
     expect_equivalent("x + 1", "x - 1", "{\"equivalent\":false,\"differ_at\":[]}");
     expect_equivalent("sqrt(8)", "2*sqrt(2)", "{\"equivalent\":true,\"differ_at\":[]}");
     expect_equivalent("1/2", "0.5", "{\"equivalent\":true,\"differ_at\":[]}");
+    expect_equivalent("(x*(x + 1))/x", "x + 1", "{\"equivalent\":true,\"differ_at\":[\"0\"]}");
+    expect_equivalent("x/x", "1", "{\"equivalent\":true,\"differ_at\":[\"0\"]}");
     expect_equivalent("x + y", "y + x", "{\"equivalent\":true,\"differ_at\":[]}");
     expect_equivalent("1/sin(x)", "1/sin(x)", "{\"equivalent\":true,\"differ_at\":[]}");
     expect_equivalent("sin(x)", "cos(x)", "{\"equivalent\":false,\"differ_at\":[]}");

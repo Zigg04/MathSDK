@@ -432,6 +432,57 @@ private:
     }
 };
 
+std::string text_of(const Node &node)
+{
+    std::string op;
+    switch (node.kind) {
+    case Kind::Number:
+    case Kind::Symbol:
+        return node.text;
+    case Kind::Negate:
+        return "(-" + text_of(*node.args[0]) + ")";
+    case Kind::Call: {
+        std::string call = node.text + "(";
+        for (std::size_t i = 0; i < node.args.size(); ++i) {
+            call += (i == 0 ? "" : ", ") + text_of(*node.args[i]);
+        }
+        return call + ")";
+    }
+    case Kind::Add:
+        op = " + ";
+        break;
+    case Kind::Subtract:
+        op = " - ";
+        break;
+    case Kind::Multiply:
+        op = "*";
+        break;
+    case Kind::Divide:
+        op = "/";
+        break;
+    case Kind::Power:
+        op = "**";
+        break;
+    }
+    return "(" + text_of(*node.args[0]) + op + text_of(*node.args[1]) + ")";
+}
+
+void collect_denominators(const Node &node, std::vector<Expr> &out)
+{
+    if (node.kind == Kind::Divide) {
+        out.push_back(parse(text_of(*node.args[1])));
+    } else if (node.kind == Kind::Power) {
+        const auto exponent = parse(text_of(*node.args[1]));
+        if (SymEngine::is_a_Number(*exponent)
+            && SymEngine::down_cast<const SymEngine::Number &>(*exponent).is_negative()) {
+            out.push_back(parse(text_of(*node.args[0])));
+        }
+    }
+    for (const auto &arg : node.args) {
+        collect_denominators(*arg, out);
+    }
+}
+
 } // namespace
 
 void trace_evaluation(
@@ -446,6 +497,24 @@ void trace_evaluation(
     if (trace.empty()) {
         trace.add("identity", expression, result, true);
     }
+}
+
+// SymEngine cancels while parsing, so `x**2/x` reaches every operation as
+// `x`; the typed text still has the denominator. Text this parser cannot
+// read yields none, and only the parsed form's denominators remain.
+std::vector<Expr> typed_denominators(const std::string &text)
+{
+    std::vector<Expr> denominators;
+    try {
+        const auto equals = text.find('=');
+        collect_denominators(*Parser(tokenize(text.substr(0, equals))).parse(), denominators);
+        if (equals != std::string::npos) {
+            collect_denominators(*Parser(tokenize(text.substr(equals + 1))).parse(), denominators);
+        }
+    } catch (const std::exception &) {
+        denominators.clear();
+    }
+    return denominators;
 }
 
 } // namespace mathsdk

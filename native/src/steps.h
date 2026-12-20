@@ -64,6 +64,7 @@ private:
 };
 
 Expr parse(const std::string &text);
+Expr substitute_real(const Expr &expr, const SymEngine::map_basic_basic &values);
 std::string str(const Expr &expr);
 bool split_square(const Expr &radicand, long long &outside, long long &inside);
 bool perfect_power(const Expr &value, long long &base, int &exponent);
@@ -108,8 +109,9 @@ void trace_series(
     StepTrace &trace
 );
 
+std::vector<Expr> typed_denominators(const std::string &text);
 void sort_values(std::vector<Expr> &values);
-bool excluded_values(const Expr &expr, const Var &x, std::vector<Expr> &values);
+bool excluded_values(const Expr &expr, const std::string &typed, const Var &x, std::vector<Expr> &values);
 bool binomial_roots(const Expr &poly, const Var &x, std::vector<Expr> &roots);
 
 int polynomial_degree(const Expr &poly, const Var &x);

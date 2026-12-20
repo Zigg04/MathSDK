@@ -1,5 +1,6 @@
 #include "steps.h"
 
+#include <algorithm>
 #include <stdexcept>
 
 #include <symengine/add.h>
@@ -217,7 +218,11 @@ std::string series_text(const Series &series, const Var &h, unsigned precision)
     std::string text;
     int shown = 0;
     int last = 0;
-    for (int order = -6; order < static_cast<int>(precision) && shown < 3; ++order) {
+    int lowest = 0;
+    for (const auto &term : series->as_dict()) {
+        lowest = std::min(lowest, term.first);
+    }
+    for (int order = lowest; order < static_cast<int>(precision) && shown < 3; ++order) {
         const auto coefficient = series->get_coeff(order);
         if (eq(*coefficient, *SymEngine::zero)) {
             continue;

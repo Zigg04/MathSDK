@@ -86,7 +86,7 @@ opened through the platform's own dynamic-library APIs (e.g. Dart's
 | `math_sdk_solve` | Single-variable equation solving; finite root sets only. |
 | `math_sdk_solve_linear_system` | Linear systems, guarded against the singular/inconsistent case before solving. |
 | `math_sdk_limit` | Limit of an expression at a point, one- or two-sided, via series expansion. |
-| `math_sdk_integral` | Indefinite or definite integral over a fixed rule table (power rule, exp/log, trig, arctangent, linearity, linear-argument substitution), verified by differentiating the result back. |
+| `math_sdk_integral` | Indefinite or definite integral over a fixed rule table (power rule, exp/log, trig, arctangent, linearity, linear-argument substitution), verified by differentiating the result back. A definite value is also checked by numerical integration; across a pole or where the integrand is not real it is `MATHSDK_STATUS_DOMAIN_ERROR`. |
 | `math_sdk_series` | Taylor/Laurent expansion of an expression around a point. |
 | `math_sdk_matrix_op` | Determinant, inverse, transpose, addition, multiplication on dense matrices. |
 | `math_sdk_ode_solve_separable` | Closed-form solution of a separable first-order ODE. |

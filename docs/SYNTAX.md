@@ -40,9 +40,9 @@ is accepted and becomes `log`), `log(a, b)` (base `b`, kept as
 | `2(x+1)`, `2 x`, `x y` | Syntax error. | Send an explicit `*`. |
 | `sen(x)` or any unknown name | An undefined function, **no error**. | Normalize names before calling (`sen` → `sin`, as ADR 0001 does for the AI). |
 | `cbrt(8)`, `factorial(5)` | Stay unevaluated. | Send `8**(1/3)` and `gamma(6)`. |
-| `(-8)**(1/3)` | `2*(-1)**(1/3)`, the principal complex root, not `-2`. | Write `-8**(1/3)` when the real root is meant. |
+| `(-8)**(1/3)` | `-2`: an odd root of a negative number is the real root, also when a value is substituted (`x**(1/3)` at `-8`) or an integral is evaluated at its bounds. An even root stays complex: `sqrt(-4)` is `2*I`. | Nothing; send `(-8)**(1/3)` as typed. |
 | `5!`, `3 % 2` | Unknown token. | Not supported. |
-| `x/x`, `1/(1/x)`, `exp(x)*exp(-x)` | Simplified while parsing to `1`, `x`, `1`. | The domain restriction of the original form (`x != 0`) is lost before any operation sees it. |
+| `x/x`, `1/(1/x)`, `exp(x)*exp(-x)` | Simplified while parsing to `1`, `x`, `1`. | `math_sdk_solve*` and `math_sdk_equivalent` still read the denominators of the typed text, so `x**2/x = 0` has no solution. A text with an implicit product such as `2x` loses them: send `2*x`. |
 
 Parsing also drops the original parentheses and term order: results are
 always written in the canonical form described below, never as typed.
@@ -66,10 +66,10 @@ always written in the canonical form described below, never as typed.
 | `solve` | A JSON array of roots, `["2","3"]`, or `[]`. Not sorted. Complex roots appear as `-1 + 2*I`. |
 | `solve_linear_system` | A JSON object, `{"x":"2","y":"1"}`. |
 | `limit` | An expression, `oo` or `-oo`. |
-| `integral` | `F + C` when indefinite, a value when definite. |
+| `integral` | `F + C` when indefinite, a value when definite. Bounds may come in either order. A definite integral across a pole, or where the integrand is not real, is `MATHSDK_STATUS_DOMAIN_ERROR`. The antiderivative of `1/u` is `log(abs(u))`, without `abs` when `u` is always positive: `log(abs(x)) + C`, `(1/2)*log(x**2 + 1) + C`. |
 | `series` | Terms in increasing powers of `x - a`, then the remainder: `1 + x + (1/2)*x**2 + O(x**3)`, `exp(2) + exp(2)*(x - 2) + O((x - 2)**2)`. |
 | `matrix_op` | A matrix as `rows;cols;values`, or a value for `determinant`. |
-| `ode_solve_separable` | `G(y) = F(x) + C`. |
+| `ode_solve_separable` | `G(y) = F(x) + C`, such as `log(abs(y)) = (1/2)*x**2 + C`. |
 | `equivalent` | `{"equivalent": true, "differ_at": ["1"]}`; see the header for what it compares. |
 
 Results are written in one canonical form:

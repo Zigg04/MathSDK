@@ -13,6 +13,7 @@
 
 #include <symengine/add.h>
 #include <symengine/constants.h>
+#include <symengine/eval_double.h>
 #include <symengine/functions.h>
 #include <symengine/integer.h>
 #include <symengine/mul.h>
@@ -170,27 +171,46 @@ Expr in_school_form(const Expr &expr)
     return rewrites.empty() ? expr : SymEngine::subs(expr, rewrites);
 }
 
-void collect_real_odd_roots(const SymEngine::Basic &expr, SymEngine::map_basic_basic &out)
+void collect_real_values(
+    const SymEngine::Basic &expr,
+    const SymEngine::map_basic_basic &values,
+    SymEngine::map_basic_basic &out
+)
 {
+    if (SymEngine::is_a<SymEngine::Abs>(expr)) {
+        const auto arg = substitute_real(SymEngine::down_cast<const SymEngine::Abs &>(expr).get_arg(), values);
+        if (SymEngine::free_symbols(*arg).empty()) {
+            try {
+                const auto value = SymEngine::eval_double(*arg);
+                if (std::isfinite(value)) {
+                    out[expr.rcp_from_this()] = value < 0 ? SymEngine::neg(arg) : arg;
+                    return;
+                }
+            } catch (const SymEngine::SymEngineException &) {
+            }
+        }
+    }
     if (SymEngine::is_a<SymEngine::Pow>(expr)) {
         const auto &power = SymEngine::down_cast<const SymEngine::Pow &>(expr);
-        const auto base = power.get_base();
         const auto exponent = power.get_exp();
-        if ((SymEngine::is_a<SymEngine::Integer>(*base) || SymEngine::is_a<SymEngine::Rational>(*base))
-            && SymEngine::down_cast<const SymEngine::Number &>(*base).is_negative()
-            && SymEngine::is_a<SymEngine::Rational>(*exponent)) {
+        if (SymEngine::is_a<SymEngine::Rational>(*exponent)) {
             const auto &fraction = SymEngine::down_cast<const SymEngine::Rational &>(*exponent);
             if (fraction.get_den()->as_integer_class() % 2 != 0) {
-                const bool odd = fraction.get_num()->as_integer_class() % 2 != 0;
-                out[expr.rcp_from_this()] = SymEngine::mul(
-                    odd ? SymEngine::minus_one : SymEngine::one,
-                    SymEngine::pow(SymEngine::neg(base), exponent)
-                );
+                const auto base = substitute_real(power.get_base(), values);
+                if (SymEngine::is_a_Number(*base)
+                    && SymEngine::down_cast<const SymEngine::Number &>(*base).is_negative()) {
+                    const bool odd = fraction.get_num()->as_integer_class() % 2 != 0;
+                    out[expr.rcp_from_this()] = SymEngine::mul(
+                        odd ? SymEngine::minus_one : SymEngine::one,
+                        SymEngine::pow(SymEngine::neg(base), exponent)
+                    );
+                    return;
+                }
             }
         }
     }
     for (const auto &arg : expr.get_args()) {
-        collect_real_odd_roots(*arg, out);
+        collect_real_values(*arg, values, out);
     }
 }
 
@@ -284,12 +304,16 @@ std::string StepTrace::to_json() const
 // SymEngine takes the principal complex root, so (-8)**(1/3) would be
 // 1 + I*sqrt(3); a school calculator, and every course before complex
 // numbers, means the real root -2.
+Expr substitute_real(const Expr &expr, const SymEngine::map_basic_basic &values)
+{
+    auto replacements = values;
+    collect_real_values(*expr, values, replacements);
+    return replacements.empty() ? expr : SymEngine::subs(expr, replacements);
+}
+
 Expr parse(const std::string &text)
 {
-    const auto parsed = SymEngine::parse(text);
-    SymEngine::map_basic_basic roots;
-    collect_real_odd_roots(*parsed, roots);
-    return roots.empty() ? parsed : SymEngine::subs(parsed, roots);
+    return substitute_real(SymEngine::parse(text), {});
 }
 
 std::string str(const Expr &expr)
