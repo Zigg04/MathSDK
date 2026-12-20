@@ -1,8 +1,52 @@
-# MathSDK
+![MathSDK](docs/mathsdk-banner.png)
+
+[![pub package](https://img.shields.io/pub/v/mathsdk.svg)](https://pub.dev/packages/mathsdk)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 MathSDK is a native, embeddable mathematical engine. SymEngine is the primary
 symbolic core. Capabilities not provided by SymEngine are implemented as C++
 modules inside this SDK, without a Python or SymPy runtime fallback.
+
+Every operation can also return the steps that led to its result, as
+`{before, after, rule}` records, so an app can show the work and not only the
+answer.
+
+## Features
+
+- Exact evaluation of arithmetic, fractions, powers, roots, constants and
+  symbolic expressions
+- Substitution and numeric evaluation
+- Derivatives of any order, one- or two-sided limits, indefinite and definite
+  integrals, Taylor/Laurent series
+- Single-variable equations and linear systems
+- Determinant, inverse, transpose, addition and multiplication of dense
+  matrices
+- Separable first-order ODEs
+- Equivalence of two expressions, including the values where only one of them
+  is defined
+- A step-by-step trace for every operation
+- A stable, exception-free C ABI that any language with a C FFI can call
+
+## Quick start (Flutter)
+
+```shell
+flutter pub add mathsdk
+```
+
+```dart
+import 'package:mathsdk/mathsdk.dart';
+
+void main() {
+  final sdk = MathSdk.open();
+
+  print(sdk.evaluate('2 + 3 * 4')); // 14
+  print(sdk.derivative(expression: 'x^3', variable: 'x')); // 3*x**2
+  print(sdk.solveRoots(equation: 'x^2 - 4 = 0', variable: 'x')); // [2, -2]
+}
+```
+
+The [package README](flutter_package/README.md) covers typed results, step
+traces, errors and running off the UI isolate.
 
 ## Architecture
 
@@ -50,13 +94,87 @@ opened through the platform's own dynamic-library APIs (e.g. Dart's
 | `math_sdk_equivalent` | Whether two expressions take the same value where both are defined, and the values where only one of them is defined. |
 | `math_sdk_free_string` | Releases a string returned by any of the above. |
 
-Every function's exact coverage, ceiling, and error behavior is documented as
-a comment directly above its declaration in
-`native/include/mathsdk/math_sdk.h` — read that comment before assuming a
-function covers your case. [`docs/SYNTAX.md`](docs/SYNTAX.md) describes the
-expressions every function reads and writes, including the step strings and
-the parser's pitfalls. `CHANGELOG.md` records what each release added and
-what it deliberately left out.
+## Documentation
+
+- [`native/include/mathsdk/math_sdk.h`](native/include/mathsdk/math_sdk.h) —
+  each function's exact coverage, ceiling, and error behavior, as a comment
+  directly above its declaration. Read that comment before assuming a
+  function covers your case.
+- [`docs/SYNTAX.md`](docs/SYNTAX.md) — the expressions every function reads
+  and writes, including the step strings and the parser's pitfalls.
+- [`docs/CONSUMERS.md`](docs/CONSUMERS.md) — conventions for any consumer of
+  the C ABI: ownership rules, status-code translation, and what not to depend
+  on.
+- [`CHANGELOG.md`](CHANGELOG.md) — what each release added and what it
+  deliberately left out.
+- [`validation/README.md`](validation/README.md) — cross-platform toolchain
+  findings and dependency setup.
+
+## Language bindings
+
+MathSDK exposes nothing beyond the C ABI in `native/include/mathsdk/math_sdk.h`
+— any host capable of calling a C function can consume it without
+modification. This repository maintains one official binding:
+
+- **Flutter/Dart** — [`flutter_package/`](flutter_package/), published on
+  pub.dev as [`mathsdk`](https://pub.dev/packages/mathsdk). It is a federated
+  Flutter plugin (`ffiPlugin: true`). Installed from pub.dev, its Android
+  build downloads the prebuilt `libmathsdk.so` for each ABI from the matching
+  [GitHub release](https://github.com/Zigg04/MathSDK/releases) and checks it
+  against the release's `SHA256SUMS`. Used as a `path:` dependency from a
+  checkout of this repository, it compiles the native library from source
+  with CMake instead. See its README for usage and the current platform
+  support matrix.
+
+To write a binding for another language or framework (JNI/Kotlin, Swift via a
+bridging header, direct C++ linkage, ...), follow
+[`docs/CONSUMERS.md`](docs/CONSUMERS.md).
+
+## Build from source
+
+Install the pinned dependencies as described in
+[`validation/README.md`](validation/README.md), then configure the SDK from
+the repository root.
+
+Windows x64:
+
+```powershell
+$cmake = "$env:LOCALAPPDATA\Android\Sdk\cmake\3.22.1\bin\cmake.exe"
+& $cmake -S . -B .build\sdk\windows-x64 `
+  -G 'Visual Studio 17 2022' -A x64
+& $cmake --build .build\sdk\windows-x64 `
+  --config Release --target mathsdk_test --parallel
+& "$env:LOCALAPPDATA\Android\Sdk\cmake\3.22.1\bin\ctest.exe" `
+  --test-dir .build\sdk\windows-x64 `
+  -C Release --output-on-failure
+```
+
+Android, repeated for each ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`):
+
+```powershell
+$sdk = "$env:LOCALAPPDATA\Android\Sdk"
+$cmake = "$sdk\cmake\3.22.1\bin\cmake.exe"
+$ndk = "$sdk\ndk\28.2.13676358"
+$abi = 'arm64-v8a'
+& $cmake -S . -B ".build\sdk\android-$abi" -G Ninja `
+  -DCMAKE_TOOLCHAIN_FILE="$ndk\build\cmake\android.toolchain.cmake" `
+  -DANDROID_ABI=$abi -DANDROID_PLATFORM=android-24 `
+  -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release
+& $cmake --build ".build\sdk\android-$abi" `
+  --target mathsdk_test --parallel
+```
+
+## Verified targets
+
+| Target | Native library | Consumed end-to-end |
+| --- | --- | --- |
+| Windows x64 | Pass | Pass (native test suite) |
+| Android `arm64-v8a` | Pass | Pass (via `flutter_package`, packaged into a running app) |
+| Android `x86_64` | Pass | Pass (via `flutter_package`, packaged into a running app) |
+| iOS device/simulator | Pending macOS/Xcode | Pending |
+
+The Android library exports only the `math_sdk_*` functions declared in the
+public header and depends only on `libm.so`, `libdl.so`, and `libc.so`.
 
 ## Design constraints
 
@@ -82,76 +200,8 @@ what it deliberately left out.
 - ABI additions are backward compatible; existing status values and function
   signatures are never repurposed.
 
-## Build
-
-Install the pinned dependencies as described in `validation/README.md`, then
-configure the integrated SDK from the repository root.
-
-Windows x64:
-
-```powershell
-$cmake = "$env:LOCALAPPDATA\Android\Sdk\cmake\3.22.1\bin\cmake.exe"
-& $cmake -S MathSDK -B MathSDK\.build\sdk\windows-x64 `
-  -G 'Visual Studio 17 2022' -A x64
-& $cmake --build MathSDK\.build\sdk\windows-x64 `
-  --config Release --target mathsdk_test --parallel
-& "$env:LOCALAPPDATA\Android\Sdk\cmake\3.22.1\bin\ctest.exe" `
-  --test-dir MathSDK\.build\sdk\windows-x64 `
-  -C Release --output-on-failure
-```
-
-Android, repeated for `x86_64` and `arm64-v8a`:
-
-```powershell
-$sdk = "$env:LOCALAPPDATA\Android\Sdk"
-$cmake = "$sdk\cmake\3.22.1\bin\cmake.exe"
-$ndk = "$sdk\ndk\28.2.13676358"
-$abi = 'arm64-v8a'
-& $cmake -S MathSDK -B "MathSDK\.build\sdk\android-$abi" -G Ninja `
-  -DCMAKE_TOOLCHAIN_FILE="$ndk\build\cmake\android.toolchain.cmake" `
-  -DANDROID_ABI=$abi -DANDROID_PLATFORM=android-24 `
-  -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release
-& $cmake --build "MathSDK\.build\sdk\android-$abi" `
-  --target mathsdk_test --parallel
-```
-
-## Language bindings
-
-MathSDK exposes nothing beyond the C ABI in `native/include/mathsdk/math_sdk.h`
-— any host capable of calling a C function can consume it without
-modification. This repository maintains one official binding:
-
-- **Flutter/Dart** — [`flutter_package/`](flutter_package/), a federated
-  Flutter plugin (`ffiPlugin: true`). Android compiles the native library
-  from source via Gradle's `externalNativeBuild` + CMake; no prebuilt binary
-  is bundled with the package. See its own README for usage and the current
-  platform support matrix.
-
-To write a binding for another language or framework (JNI/Kotlin, Swift via a
-bridging header, direct C++ linkage, ...), see
-[`docs/CONSUMERS.md`](docs/CONSUMERS.md) for the conventions any consumer
-should follow — ownership rules, status-code translation, and what not to
-depend on.
-
-## Verified targets
-
-| Target | Native library | Consumed end-to-end |
-| --- | --- | --- |
-| Windows x64 | Pass | Pass (native test suite) |
-| Android `arm64-v8a` | Pass | Pass (via `flutter_package`, packaged into a running app) |
-| Android `x86_64` | Pass | Pass (via `flutter_package`, packaged into a running app) |
-| iOS device/simulator | Pending macOS/Xcode | Pending |
-
-The Android library exports only the `math_sdk_*` functions declared in the
-public header and depends only on `libm.so`, `libdl.so`, and `libc.so`.
-
-The cross-platform toolchain findings and dependency setup are in
-`validation/README.md`.
-
 ## License
 
-MIT — see `LICENSE`. MathSDK statically links SymEngine (MIT) and Boost
-(Boost Software License 1.0); their notices are reproduced in
-`THIRD_PARTY_NOTICES.md`.
-
-See `CHANGELOG.md` for release history.
+MIT — see [`LICENSE`](LICENSE). MathSDK statically links SymEngine (MIT) and
+Boost (Boost Software License 1.0); their notices are reproduced in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

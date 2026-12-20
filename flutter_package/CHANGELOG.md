@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
+- **Fixed: the Android build failed with Android Gradle Plugin 9**
+  (`DefaultAndroidLibrarySourceSet_Decorated cannot be cast`, required since
+  Flutter 3.50). The prebuilt `libmathsdk.so` is now added through the
+  Android variant API.
 - **New `equivalent` and `equivalence`** compare two expressions in a
   variable. `equivalence` returns `(equivalent: bool, differAt: List<String>)`:
   `(x^2 - 1)/(x - 1)` against `x + 1` is equivalent but differs at `1`,
@@ -39,6 +43,7 @@
   the solver wrote `sqrt(2)`. The `quadratic_formula` step also ends on
   simplified roots: `x = 1 - 2*sqrt(2)` instead of
   `x = (1/2)*(2 - 4*sqrt(2))`.
+- New README and pub.dev topics.
 
 ## 0.3.2
 

@@ -2,7 +2,7 @@
 
 All notable changes to MathSDK are documented in this file.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-19
 
 ### Added
 
@@ -50,6 +50,10 @@ All notable changes to MathSDK are documented in this file.
 
 ### Fixed
 
+- The Flutter package's Android build failed with Android Gradle Plugin 9
+  (`DefaultAndroidLibrarySourceSet_Decorated cannot be cast`), which Flutter
+  3.50 requires. The prebuilt `libmathsdk.so` is now added to each variant
+  through `androidComponents` instead of `sourceSets`.
 - `math_sdk_integral` integrates `1/(a + b*x**2)` with `a, b > 0` as an
   arctangent (`inverse_trig_rule`): `1/(1 + x**2)` → `atan(x) + C`. 0.2.0
   listed `1/(1+x^2)` as covered, but it returned

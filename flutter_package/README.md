@@ -1,13 +1,43 @@
-# mathsdk
+![MathSDK](https://raw.githubusercontent.com/Zigg04/MathSDK/main/docs/mathsdk-banner.png)
+
+[![pub package](https://img.shields.io/pub/v/mathsdk.svg)](https://pub.dev/packages/mathsdk)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Zigg04/MathSDK/blob/main/LICENSE)
 
 A native symbolic math engine (SymEngine-backed) exposed to Flutter via
 `dart:ffi`. Exact evaluation, substitution, derivatives, equation solving,
-limits, integrals, series, matrices, and separable ODEs.
+limits, integrals, series, matrices, and separable ODEs — each with a
+step-by-step trace of how the result was reached.
 
 This is the Flutter binding for [MathSDK](https://github.com/Zigg04/MathSDK)
 — the C ABI itself, its design constraints, and its evolution rules are
 documented in that repository. This package adds nothing to the math the
 native library supports; it only makes the ABI callable from Dart.
+
+## Features
+
+- **Exact results.** Values come back as strings, so `3/2` and `x + 1` stay
+  exact instead of turning into a `double`.
+- **Calculus and algebra.** Evaluation, substitution, numeric evaluation,
+  derivatives, limits, integrals, series, single-variable equations, linear
+  systems, matrix operations, separable ODEs, and equivalence of two
+  expressions.
+- **Step-by-step traces.** Every operation can also return the `MathStep`s
+  that led to its result, each with `before`, `after`, and `rule`.
+- **Typed results.** Roots as a `List`, systems as a `Map`, matrices with
+  indexed entries, equivalence as a record.
+- **Background isolates.** Async variants of the heavier operations keep the
+  UI responsive.
+- **Typed errors.** Failures throw a `MathSdkException` with a
+  `MathSdkStatus`, never a silent error code.
+
+## Getting started
+
+```shell
+flutter pub add mathsdk
+```
+
+Your app needs Android `minSdk` 24 or higher, and network access on the first
+build to download the native library (see [Platform support](#platform-support)).
 
 ## Usage
 
@@ -23,6 +53,12 @@ void main() {
 }
 ```
 
+[SYNTAX.md](https://github.com/Zigg04/MathSDK/blob/main/docs/SYNTAX.md)
+describes the expressions every call reads and writes: inputs, results, step
+strings, and the parser's pitfalls.
+
+A runnable app is in the [example](https://github.com/Zigg04/MathSDK/tree/main/flutter_package/example).
+
 ## Typed results
 
 Several calls return JSON or a packed matrix encoding as a raw `String`,
@@ -36,14 +72,22 @@ sdk.solveSystem(equations: '2*x + y = 5;x - y = 1', variables: 'x,y');
 final inverse = sdk.matrix(operation: 'inverse', matrixA: '2;2;1,2,3,4');
 inverse[(row: 0, column: 0)];                             // '-2'
 
-final (result, steps) = sdk.evaluateWithSteps('2 + 3 * 4');
-steps.first.rule;                                         // 'multiply'
-
 sdk.equivalence(
   expressionA: '(x^2 - 1)/(x - 1)',
   expressionB: 'x + 1',
   variable: 'x',
 );                                    // equivalent: true, differAt: ['1']
+```
+
+Entries stay as strings because they are exact values — `3/2` and `x + 1` do
+not survive a `double`. The original `solve`, `solveLinearSystem`, `matrixOp`,
+and the `*Steps` methods still return the raw strings.
+
+## Step-by-step traces
+
+```dart
+final (result, steps) = sdk.evaluateWithSteps('2 + 3 * 4');
+steps.first.rule;                                         // 'multiply'
 
 final (derivative, rules) = sdk.derivativeWithSteps(
   expression: '3*x^2 + sin(2*x)',
@@ -53,27 +97,61 @@ rules.map((step) => step.rule);
 // (power_rule, constant_multiple, constant_multiple, chain_rule, sum_rule)
 ```
 
-Every operation has a step-by-step variant: `substituteWithSteps`,
-`derivativeWithSteps`, `solveRootsWithSteps`, `solveSystemWithSteps`,
-`limitWithSteps`, `integralWithSteps`, `seriesWithSteps`,
-`matrixOpWithSteps` and `odeSolveSeparableWithSteps`. Each returns exactly
-what the plain call returns, plus the `MathStep`s that led there. The raw
-`*Steps` methods return the trace as JSON.
+Every operation has a step-by-step variant: `evaluateWithSteps`,
+`substituteWithSteps`, `derivativeWithSteps`, `solveRootsWithSteps`,
+`solveSystemWithSteps`, `limitWithSteps`, `integralWithSteps`,
+`seriesWithSteps`, `matrixOpWithSteps` and `odeSolveSeparableWithSteps`.
+Each returns exactly what the plain call returns, plus the `MathStep`s that
+led there. The raw `*Steps` methods return the trace as JSON.
 
-Entries stay as strings because they are exact values — `3/2` and `x + 1` do
-not survive a `double`. The original `solve`, `solveLinearSystem`, `matrixOp`,
-and the `*Steps` methods still return the raw strings.
+## Errors
 
-Every call throws a `MathSdkException` (carrying a typed `MathSdkStatus`)
-on failure instead of returning an error code — check `status` to
-distinguish "not supported by this rule set" (`MATHSDK_STATUS_NOT_IMPLEMENTED`)
-from a genuine input error.
+Every call throws a `MathSdkException` (carrying a typed `MathSdkStatus`) on
+failure instead of returning an error code. Check `status` to distinguish
+"not supported by this rule set" from a genuine input error:
+
+```dart
+try {
+  sdk.integral(expression: input, variable: 'x');
+} on MathSdkException catch (error) {
+  if (error.status == MathSdkStatus.MATHSDK_STATUS_NOT_IMPLEMENTED) {
+    // Valid input, outside this version's supported rule set.
+  } else {
+    // Parse error, domain error, division by zero, ...
+  }
+}
+```
+
+## Running off the UI isolate
+
+Every method on `MathSdk` is synchronous and runs on the calling thread.
+Heavy symbolic work can take long enough to drop frames. The `MathSdkAsync`
+extension runs the heavier operations on a background isolate:
+
+```dart
+final result = await sdk.integralAsync(expression: 'x^2', variable: 'x');
+```
+
+`evaluateAsync`, `derivativeAsync`, `solveAsync`, `integralAsync`,
+`seriesAsync`, and `matrixOpAsync` are available. For cheap calls the
+synchronous method is faster — spawning an isolate costs more than the math.
+
+## Instances and isolates
+
+`MathSdk.open()` returns the same instance every time within an isolate, so
+calling it repeatedly is free. There is nothing to close: the native library
+stays loaded for the life of the process, and every method frees the native
+memory it allocates before returning, including when it throws.
+
+A `MathSdk` is not sendable across isolates. Call `MathSdk.open()` again
+inside the isolate — the native library is thread-safe and shared.
 
 ## Platform support
 
-Android only in this version, for `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
-iOS is not yet validated; see the MathSDK repository's README for current
-platform status.
+Android only in this version, for `arm64-v8a`, `armeabi-v7a`, and `x86_64`,
+with `minSdk` 24. iOS is not yet validated; see the
+[MathSDK repository](https://github.com/Zigg04/MathSDK#verified-targets) for
+current platform status.
 
 The native library is not bundled in this package. When your app builds,
 Gradle downloads the prebuilt `libmathsdk.so` for each ABI from the matching
@@ -90,36 +168,22 @@ If you depend on MathSDK by `path:` from a checkout of the repository, the
 native sources are present and Gradle compiles them from source instead, so
 local native changes are picked up.
 
-## Instances and isolates
-
-`MathSdk.open()` returns the same instance every time within an isolate, so
-calling it repeatedly is free. There is nothing to close: the native library
-stays loaded for the life of the process, and every method frees the native
-memory it allocates before returning, including when it throws.
-
-A `MathSdk` is not sendable across isolates. Call `MathSdk.open()` again
-inside the isolate — the native library is thread-safe and shared.
-
-## Running off the UI isolate
-
-Every method on `MathSdk` is synchronous and runs on the calling thread.
-Heavy symbolic work can take long enough to drop frames. The `MathSdkAsync`
-extension runs the heavier operations on a background isolate:
-
-```dart
-final result = await sdk.integralAsync(expression: 'x^2', variable: 'x');
-```
-
-`evaluateAsync`, `derivativeAsync`, `solveAsync`, `integralAsync`,
-`seriesAsync`, and `matrixOpAsync` are available. For cheap calls the
-synchronous method is faster — spawning an isolate costs more than the math.
-
 ## Coverage and known limitations
 
 Every function documents its exact coverage and ceiling in
-`native/include/mathsdk/math_sdk.h` in the MathSDK repository — for example,
-`integral` covers a table of rules (power rule, exp/log, sin/cos, arctangent,
-linearity, linear-argument substitution) verified by differentiating the result back,
-not a general symbolic integrator. Read the header comment for the function
-you're calling before assuming it covers your case; `MATHSDK_STATUS_NOT_IMPLEMENTED`
-means exactly that — outside this version's supported rule set — not a bug.
+[`math_sdk.h`](https://github.com/Zigg04/MathSDK/blob/main/native/include/mathsdk/math_sdk.h)
+— for example, `integral` covers a table of rules (power rule, exp/log,
+sin/cos, arctangent, linearity, linear-argument substitution) verified by
+differentiating the result back, not a general symbolic integrator. Read the
+header comment for the function you're calling before assuming it covers
+your case; `MATHSDK_STATUS_NOT_IMPLEMENTED` means exactly that — outside this
+version's supported rule set — not a bug.
+
+## More information
+
+- [Changelog](https://github.com/Zigg04/MathSDK/blob/main/flutter_package/CHANGELOG.md)
+- [Expression syntax](https://github.com/Zigg04/MathSDK/blob/main/docs/SYNTAX.md)
+- [Issue tracker](https://github.com/Zigg04/MathSDK/issues)
+- License: MIT. The native library statically links SymEngine (MIT) and
+  Boost (Boost Software License 1.0); see
+  [THIRD_PARTY_NOTICES.md](https://github.com/Zigg04/MathSDK/blob/main/THIRD_PARTY_NOTICES.md).
