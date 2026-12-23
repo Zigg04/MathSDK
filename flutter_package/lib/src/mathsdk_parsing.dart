@@ -83,19 +83,32 @@ final class MathMatrix {
   String toString() => 'MathMatrix(${rowCount}x$columnCount, $_values)';
 }
 
+typedef MathInterval = ({
+  String lower,
+  String upper,
+  bool lowerClosed,
+  bool upperClosed,
+});
+
+typedef MathRootFamily = ({String value, String period});
+
 /// One step of a `*WithSteps` trace, such as [MathSdkTyped.evaluateWithSteps].
 ///
 /// [before] and [after] use MathSDK's expression syntax, extended with
 /// `lhs = rhs`, `lhs != rhs` (a value the variable cannot take),
 /// comma-separated lists, `Derivative(f, x)`, `Integral(f, x)`,
 /// `Integral(f, x, a, b)`, `Limit(f, x, a)`, `Matrix([[a, b], [c, d]])`,
-/// `det(M)`, `adj(M)`, `transpose(M)` and `EmptySet`.
+/// `det(M)`, `adj(M)`, `transpose(M)`, `EmptySet`, inequalities such as
+/// `x**2 - 4 > 0`, unions of intervals such as `(-oo, -1] U [3, oo)` and
+/// `{0}`, and periodic families such as `x = (1/6)*pi + 2*k*pi`, where `k` is
+/// any integer.
 final class MathStep {
   const MathStep({
     required this.before,
     required this.after,
     required this.rule,
     this.operand,
+    this.data,
   });
 
   /// The expression as it stood before this step.
@@ -112,8 +125,61 @@ final class MathStep {
   /// `divide_both_sides`; `null` for every other step.
   final String? operand;
 
+  final MathStepData? data;
+
   @override
   String toString() => 'MathStep($before -> $after, $rule)';
+}
+
+enum MathSign { negative, zero, positive }
+
+sealed class MathStepData {
+  const MathStepData();
+}
+
+final class MathCoefficients extends MathStepData {
+  const MathCoefficients({required this.a, required this.b, required this.c});
+
+  final String a;
+  final String b;
+  final String c;
+}
+
+final class MathDiscriminant extends MathStepData {
+  const MathDiscriminant({required this.value, required this.sign});
+
+  final String value;
+  final MathSign? sign;
+}
+
+final class MathFreeVariables extends MathStepData {
+  const MathFreeVariables(this.names);
+
+  final List<String> names;
+}
+
+final class MathColumnAddition extends MathStepData {
+  const MathColumnAddition(this.columns);
+
+  final List<({int? top, int? bottom, int write, int carry})> columns;
+}
+
+final class MathColumnSubtraction extends MathStepData {
+  const MathColumnSubtraction(this.columns);
+
+  final List<({int? top, int? bottom, int write, int borrow})> columns;
+}
+
+final class MathSignTable extends MathStepData {
+  const MathSignTable(this.intervals);
+
+  final List<({String interval, String test, MathSign sign})> intervals;
+}
+
+final class MathReferenceAngle extends MathStepData {
+  const MathReferenceAngle(this.angle);
+
+  final String angle;
 }
 
 /// Typed accessors over the raw strings the native ABI returns.
@@ -192,6 +258,84 @@ extension MathSdkTyped on MathSdk {
         raw,
       ),
     };
+  }
+
+  List<double> solveNumericRoots({
+    required String equation,
+    required String variable,
+    required String lower,
+    required String upper,
+  }) {
+    final raw = solveNumeric(
+      equation: equation,
+      variable: variable,
+      lower: lower,
+      upper: upper,
+    );
+    return [
+      for (final root in _decodeList(raw, 'solveNumeric'))
+        double.tryParse(root) ??
+            (throw _parseError('solveNumeric', 'decimal roots', raw)),
+    ];
+  }
+
+  List<MathInterval> solveInequalityIntervals({
+    required String inequality,
+    required String variable,
+  }) {
+    final raw = solveInequality(inequality: inequality, variable: variable);
+    return _decodeIntervals(raw, 'solveInequality');
+  }
+
+  (List<MathInterval> intervals, List<MathStep> steps)
+  solveInequalityIntervalsWithSteps({
+    required String inequality,
+    required String variable,
+  }) {
+    final (result, stepsJson) = solveInequalitySteps(
+      inequality: inequality,
+      variable: variable,
+    );
+    return (
+      _decodeIntervals(result, 'solveInequalitySteps'),
+      _decodeSteps(stepsJson, 'solveInequalitySteps'),
+    );
+  }
+
+  List<MathRootFamily> solveTrigonometricFamilies({
+    required String equation,
+    required String variable,
+  }) {
+    final raw = solveTrigonometric(equation: equation, variable: variable);
+    return _decodeFamilies(raw, 'solveTrigonometric');
+  }
+
+  (List<MathRootFamily> families, List<MathStep> steps)
+  solveTrigonometricFamiliesWithSteps({
+    required String equation,
+    required String variable,
+  }) {
+    final (result, stepsJson) = solveTrigonometricSteps(
+      equation: equation,
+      variable: variable,
+    );
+    return (
+      _decodeFamilies(result, 'solveTrigonometricSteps'),
+      _decodeSteps(stepsJson, 'solveTrigonometricSteps'),
+    );
+  }
+
+  List<({int prime, int exponent})> primeFactorization(String number) {
+    return _decodePrimeFactors(primeFactors(number), 'primeFactors');
+  }
+
+  (List<({int prime, int exponent})> factors, List<MathStep> steps)
+  primeFactorizationWithSteps(String number) {
+    final (result, stepsJson) = primeFactorsSteps(number);
+    return (
+      _decodePrimeFactors(result, 'primeFactorsSteps'),
+      _decodeSteps(stepsJson, 'primeFactorsSteps'),
+    );
   }
 
   /// [MathSdk.evaluateSteps], with the trace parsed into [MathStep]s.
@@ -362,10 +506,86 @@ List<MathStep> _decodeSteps(String stepsJson, String call) {
             final Object operand => '$operand',
             null => null,
           },
+          data: _decodeStepData(step['data'], call, stepsJson),
         )
       else
         throw _parseError(call, 'objects in the array', stepsJson),
   ];
+}
+
+MathStepData? _decodeStepData(Object? data, String call, String raw) {
+  MathSign sign(String name) =>
+      MathSign.values.asNameMap()[name] ??
+      (throw _parseError(call, 'a sign', raw));
+
+  return switch (data) {
+    null => null,
+    {'a': final String a, 'b': final String b, 'c': final String c} =>
+      MathCoefficients(a: a, b: b, c: c),
+    {'value': final String value, 'sign': final String name} =>
+      MathDiscriminant(value: value, sign: sign(name)),
+    {'value': final String value} => MathDiscriminant(value: value, sign: null),
+    {'free_variables': final List<Object?> names} => MathFreeVariables(
+      List.unmodifiable([for (final name in names) '$name']),
+    ),
+    {'columns': final List<Object?> columns} => _decodeColumns(
+      columns,
+      call,
+      raw,
+    ),
+    {'intervals': final List<Object?> rows} => MathSignTable(
+      List.unmodifiable([
+        for (final row in rows)
+          switch (row) {
+            {
+              'interval': final String interval,
+              'test': final String test,
+              'sign': final String name,
+            } =>
+              (interval: interval, test: test, sign: sign(name)),
+            _ => throw _parseError(call, 'sign table rows', raw),
+          },
+      ]),
+    ),
+    {'reference_angle': final String angle} => MathReferenceAngle(angle),
+    _ => throw _parseError(call, 'known step data', raw),
+  };
+}
+
+MathStepData _decodeColumns(List<Object?> columns, String call, String raw) {
+  final additions = [
+    for (final column in columns)
+      switch (column) {
+        {
+          'top': final int? top,
+          'bottom': final int? bottom,
+          'write': final int write,
+          'carry': final int carry,
+        } =>
+          (top: top, bottom: bottom, write: write, carry: carry),
+        _ => null,
+      },
+  ].nonNulls;
+  if (additions.length == columns.length) {
+    return MathColumnAddition(List.unmodifiable(additions));
+  }
+  final subtractions = [
+    for (final column in columns)
+      switch (column) {
+        {
+          'top': final int? top,
+          'bottom': final int? bottom,
+          'write': final int write,
+          'borrow': final int borrow,
+        } =>
+          (top: top, bottom: bottom, write: write, borrow: borrow),
+        _ => null,
+      },
+  ].nonNulls;
+  if (subtractions.length == columns.length) {
+    return MathColumnSubtraction(List.unmodifiable(subtractions));
+  }
+  throw _parseError(call, 'columns with a carry or a borrow', raw);
 }
 
 Object? _decode(String raw, String call) {
@@ -385,6 +605,64 @@ List<String> _decodeList(String raw, String call) {
     throw _parseError(call, 'a JSON array', raw);
   }
   return [for (final value in decoded) '$value'];
+}
+
+List<({int prime, int exponent})> _decodePrimeFactors(String raw, String call) {
+  final decoded = _decode(raw, call);
+  if (decoded is! List) {
+    throw _parseError(call, 'a JSON array', raw);
+  }
+  return [
+    for (final factor in decoded)
+      switch (factor) {
+        {'prime': final String prime, 'exponent': final int exponent}
+            when int.tryParse(prime) != null =>
+          (prime: int.parse(prime), exponent: exponent),
+        _ => throw _parseError(call, 'prime and exponent pairs', raw),
+      },
+  ];
+}
+
+List<MathInterval> _decodeIntervals(String raw, String call) {
+  final decoded = _decode(raw, call);
+  if (decoded is! List) {
+    throw _parseError(call, 'a JSON array', raw);
+  }
+  return [
+    for (final interval in decoded)
+      switch (interval) {
+        {
+          'lower': final String lower,
+          'upper': final String upper,
+          'lower_closed': final bool lowerClosed,
+          'upper_closed': final bool upperClosed,
+        } =>
+          (
+            lower: lower,
+            upper: upper,
+            lowerClosed: lowerClosed,
+            upperClosed: upperClosed,
+          ),
+        _ => throw _parseError(call, 'intervals', raw),
+      },
+  ];
+}
+
+List<MathRootFamily> _decodeFamilies(String raw, String call) {
+  final decoded = _decode(raw, call);
+  if (decoded is! List) {
+    throw _parseError(call, 'a JSON array', raw);
+  }
+  return [
+    for (final family in decoded)
+      switch (family) {
+        {'value': final String value, 'period': final String period} => (
+          value: value,
+          period: period,
+        ),
+        _ => throw _parseError(call, 'root families', raw),
+      },
+  ];
 }
 
 MathSdkException _parseError(String call, String expected, String raw) {

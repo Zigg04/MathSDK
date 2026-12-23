@@ -1,11 +1,12 @@
-name: Release Android prebuilts
+name: CI
 
-# Builds libmathsdk.so for each supported Android ABI and attaches it to the
-# release. The published pub.dev package contains no native sources, so these
-# artifacts are what `flutter build` downloads at CMake configure time.
+# Every push runs the native and Dart tests. A `v*` tag (or a manual run)
+# then builds libmathsdk.so for each supported Android ABI and attaches it to
+# the release. The published pub.dev package contains no native sources, so
+# these artifacts are what `flutter build` downloads at CMake configure time.
 on:
   push:
-    tags: ['v*']
+  pull_request:
   workflow_dispatch:
     inputs:
       tag:
@@ -13,14 +14,59 @@ on:
         required: true
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   SYMENGINE_TAG: v0.14.0
   BOOST_VERSION: 1.80.0
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch pinned SymEngine
+        run: |
+          git clone --depth 1 --branch "$SYMENGINE_TAG" \
+            https://github.com/symengine/symengine.git .deps/symengine
+
+      - name: Fetch pinned Boost headers
+        run: |
+          boost_underscored="${BOOST_VERSION//./_}"
+          curl -fsSL -o boost.tar.gz \
+            "https://archives.boost.io/release/${BOOST_VERSION}/source/boost_${boost_underscored}.tar.gz"
+          mkdir -p .deps
+          tar -xzf boost.tar.gz -C .deps
+          test -f ".deps/boost_${boost_underscored}/boost/multiprecision/cpp_int.hpp"
+
+      - name: Configure
+        run: |
+          boost_underscored="${BOOST_VERSION//./_}"
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DMATHSDK_BOOST_ROOT="$PWD/.deps/boost_${boost_underscored}"
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Native tests
+        run: ctest --test-dir build --output-on-failure
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Dart tests
+        working-directory: flutter_package
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build
+        run: flutter test
+
   build:
+    needs: test
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -90,6 +136,8 @@ jobs:
   release:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:

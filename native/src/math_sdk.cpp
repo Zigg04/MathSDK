@@ -10,6 +10,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -397,7 +398,7 @@ MathSdkStatus compute_substitute(
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
-        return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, error.what(), out_error);
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
     } catch (...) {
         return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
     }
@@ -463,10 +464,46 @@ MathSdkStatus compute_derivative(
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
-        return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, error.what(), out_error);
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
     } catch (...) {
         return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
     }
+}
+
+std::string roots_json(const std::vector<mathsdk::Expr> &roots)
+{
+    boost::json::array json_roots;
+    for (const auto &root : roots) {
+        json_roots.push_back(boost::json::string(mathsdk::str(root)));
+    }
+    return boost::json::serialize(json_roots);
+}
+
+MathSdkStatus solve_transcendental(
+    const std::string &equation,
+    const mathsdk::Expr &zero_form,
+    const mathsdk::Var &symbol,
+    char **out_result,
+    char **out_error,
+    StepTrace *trace
+)
+{
+    std::vector<mathsdk::Expr> roots;
+    for (const auto solver : {&mathsdk::exponential_roots, &mathsdk::logarithmic_roots}) {
+        if (solver(equation, zero_form, symbol, roots, nullptr)) {
+            explain(trace, "solve", equation, mathsdk::roots_str(symbol, roots), [&](StepTrace &steps) {
+                std::vector<mathsdk::Expr> same_roots;
+                solver(equation, zero_form, symbol, same_roots, &steps);
+            });
+            return write_result(roots_json(roots), out_result, out_error);
+        }
+    }
+    return write_error(
+        MATHSDK_STATUS_NOT_IMPLEMENTED,
+        "Only polynomial and rational equations, and exponential and logarithmic "
+        "equations that reduce to them, are supported",
+        out_error
+    );
 }
 
 MathSdkStatus compute_solve(
@@ -511,11 +548,7 @@ MathSdkStatus compute_solve(
         const SymEngine::set_basic variables{symbol};
         if (!SymEngine::is_polynomial(*numerator, variables)
             || !SymEngine::is_polynomial(*denominator, variables)) {
-            return write_error(
-                MATHSDK_STATUS_NOT_IMPLEMENTED,
-                "Only polynomial and rational equations are supported",
-                out_error
-            );
+            return solve_transcendental(equation, zero_form, symbol, out_result, out_error, trace);
         }
         const auto solution_set = SymEngine::solve(zero_form, symbol);
 
@@ -566,18 +599,101 @@ MathSdkStatus compute_solve(
             [&](StepTrace &steps) { mathsdk::trace_solve(equation, symbol, zero_form, roots, steps); }
         );
 
-        boost::json::array json_roots;
-        for (const auto &root : roots) {
-            json_roots.push_back(boost::json::string(mathsdk::str(root)));
-        }
-        return write_result(boost::json::serialize(json_roots), out_result, out_error);
+        return write_result(roots_json(roots), out_result, out_error);
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
-        return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, error.what(), out_error);
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
     } catch (...) {
         return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
     }
+}
+
+bool rational_entries(const SymEngine::DenseMatrix &matrix)
+{
+    for (unsigned i = 0; i < matrix.nrows(); ++i) {
+        for (unsigned j = 0; j < matrix.ncols(); ++j) {
+            const auto entry = matrix.get(i, j);
+            if (!SymEngine::is_a<SymEngine::Integer>(*entry) && !SymEngine::is_a<SymEngine::Rational>(*entry)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// Only exact rational entries are row reduced: a pivot that is a parameter
+// or a rounded decimal could be zero without the elimination noticing.
+MathSdkStatus solve_by_row_reduction(
+    const char *equations,
+    const SymEngine::DenseMatrix &coefficients,
+    const SymEngine::DenseMatrix &constants,
+    const SymEngine::vec_sym &symbols,
+    char **out_result,
+    char **out_error,
+    StepTrace *trace
+)
+{
+    if (!rational_entries(coefficients) || !rational_entries(constants)) {
+        return write_error(
+            MATHSDK_STATUS_NOT_IMPLEMENTED,
+            "a system without a unique solution, or with more or fewer equations than variables, is only solved with rational coefficients",
+            out_error
+        );
+    }
+    const auto rows = coefficients.nrows();
+    const auto columns = coefficients.ncols();
+    SymEngine::DenseMatrix augmented(rows, columns + 1);
+    for (unsigned i = 0; i < rows; ++i) {
+        for (unsigned j = 0; j < columns; ++j) {
+            augmented.set(i, j, coefficients.get(i, j));
+        }
+        augmented.set(i, columns, constants.get(i, 0));
+    }
+    SymEngine::DenseMatrix reduced(rows, columns + 1);
+    SymEngine::vec_uint pivots;
+    SymEngine::reduced_row_echelon_form(augmented, reduced, pivots);
+    if (!pivots.empty() && pivots.back() == columns) {
+        return write_error(
+            MATHSDK_STATUS_DOMAIN_ERROR,
+            "the system has no solution: its equations are inconsistent",
+            out_error
+        );
+    }
+
+    std::vector<bool> is_pivot(columns, false);
+    for (const auto pivot : pivots) {
+        is_pivot[pivot] = true;
+    }
+    SymEngine::vec_sym free_variables;
+    for (unsigned j = 0; j < columns; ++j) {
+        if (!is_pivot[j]) {
+            free_variables.push_back(symbols[j]);
+        }
+    }
+    SymEngine::vec_basic solution(symbols.begin(), symbols.end());
+    for (std::size_t row = 0; row < pivots.size(); ++row) {
+        auto value = reduced.get(static_cast<unsigned>(row), columns);
+        for (unsigned j = 0; j < columns; ++j) {
+            if (!is_pivot[j]) {
+                value = SymEngine::sub(value, SymEngine::mul(reduced.get(static_cast<unsigned>(row), j), symbols[j]));
+            }
+        }
+        solution[pivots[row]] = value;
+    }
+
+    boost::json::object result_obj;
+    std::string summary;
+    for (std::size_t i = 0; i < symbols.size(); ++i) {
+        result_obj[symbols[i]->get_name()] = mathsdk::str(solution[i]);
+        if (is_pivot[i] || pivots.empty()) {
+            summary += (summary.empty() ? "" : ", ") + symbols[i]->get_name() + " = " + mathsdk::str(solution[i]);
+        }
+    }
+    explain(trace, "solve_system", std::string(equations), summary, [&](StepTrace &steps) {
+        mathsdk::trace_row_reduction(split(equations, ';'), augmented, reduced, free_variables, summary, steps);
+    });
+    return write_result(boost::json::serialize(result_obj), out_result, out_error);
 }
 
 MathSdkStatus compute_solve_linear_system(
@@ -622,14 +738,6 @@ MathSdkStatus compute_solve_linear_system(
             system.push_back(parse_zero_form(equation));
         }
 
-        if (system.size() != symbols.size()) {
-            return write_error(
-                MATHSDK_STATUS_INVALID_ARGUMENT,
-                "the number of equations must match the number of variables",
-                out_error
-            );
-        }
-
         for (const auto &equation : system) {
             if (!is_linear(equation, symbols)) {
                 return write_error(
@@ -641,12 +749,15 @@ MathSdkStatus compute_solve_linear_system(
         }
 
         const auto matrix_form = SymEngine::linear_eqns_to_matrix(system, symbols);
-        const auto determinant = matrix_form.first.det();
-        if (mathsdk::equivalent(determinant, SymEngine::zero)) {
-            return write_error(
-                MATHSDK_STATUS_NOT_IMPLEMENTED,
-                "system has no unique solution (inconsistent or underdetermined)",
-                out_error
+        if (!matrix_form.first.is_square() || mathsdk::equivalent(matrix_form.first.det(), SymEngine::zero)) {
+            return solve_by_row_reduction(
+                equations,
+                matrix_form.first,
+                matrix_form.second,
+                symbols,
+                out_result,
+                out_error,
+                trace
             );
         }
 
@@ -668,7 +779,7 @@ MathSdkStatus compute_solve_linear_system(
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
-        return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, error.what(), out_error);
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
     } catch (...) {
         return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
     }
@@ -912,7 +1023,7 @@ MathSdkStatus compute_limit(
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
-        return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, error.what(), out_error);
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
     } catch (...) {
         return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
     }
@@ -1456,7 +1567,7 @@ MathSdkStatus compute_integral(
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
-        return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, error.what(), out_error);
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
     } catch (...) {
         return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
     }
@@ -1551,7 +1662,7 @@ MathSdkStatus compute_series(
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
-        return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, error.what(), out_error);
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
     } catch (...) {
         return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
     }
@@ -1677,7 +1788,7 @@ MathSdkStatus compute_matrix_op(
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
-        return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, error.what(), out_error);
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
     } catch (...) {
         return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
     }
@@ -1775,14 +1886,507 @@ MathSdkStatus compute_ode_solve_separable(
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
-        return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, error.what(), out_error);
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
+    } catch (...) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
+    }
+}
+
+double real_value_at(const mathsdk::Expr &f, const mathsdk::Var &x, double point)
+{
+    const auto value = value_at(f, x, point, {});
+    return is_complex(value) ? std::numeric_limits<double>::quiet_NaN() : value.real();
+}
+
+bool real_bound(const char *text, double &out)
+{
+    try {
+        const auto value = mathsdk::parse(text);
+        if (!SymEngine::free_symbols(*value).empty()) {
+            return false;
+        }
+        out = SymEngine::eval_double(*value);
+        return std::isfinite(out);
+    } catch (const SymEngine::SymEngineException &) {
+        return false;
+    }
+}
+
+// A root where a denominator is also 0 is a hole of the equation, such as
+// x = 1 in (x**2 - 1)/(x - 1) = 2. Near a hole f cancels to noise and the
+// search stops short of it, so a denominator that changes sign within the
+// same step counts too.
+bool zeroes_a_denominator(
+    const std::vector<mathsdk::Expr> &denominators,
+    const mathsdk::Var &x,
+    double root,
+    double lo,
+    double hi
+)
+{
+    return std::any_of(denominators.begin(), denominators.end(), [&](const mathsdk::Expr &denominator) {
+        const double at_lo = real_value_at(denominator, x, lo);
+        const double at_hi = real_value_at(denominator, x, hi);
+        return (at_lo < 0 && at_hi > 0) || (at_lo > 0 && at_hi < 0)
+            || std::abs(real_value_at(denominator, x, root)) <= 1e-9 * std::max(std::abs(at_lo), std::abs(at_hi));
+    });
+}
+
+// A sign change across a pole or a jump, such as tan(x) at pi/2, closes on a
+// point where the value is far from 0, so it is not reported as a root.
+std::optional<double> crossing(const mathsdk::Expr &f, const mathsdk::Var &x, double lo, double hi, double f_lo, double f_hi)
+{
+    const double a = lo;
+    const double b = hi;
+    const double scale = std::max({1.0, std::abs(f_lo), std::abs(f_hi)});
+    for (int step = 0; step < 100; ++step) {
+        const double mid = lo + (hi - lo) / 2;
+        if (mid <= lo || mid >= hi) {
+            break;
+        }
+        const double f_mid = real_value_at(f, x, mid);
+        if (!std::isfinite(f_mid)) {
+            return std::nullopt;
+        }
+        if (f_mid == 0) {
+            return mid;
+        }
+        if ((f_mid < 0) == (f_lo < 0)) {
+            lo = mid;
+            f_lo = f_mid;
+        } else {
+            hi = mid;
+        }
+    }
+    double root = lo + (hi - lo) / 2;
+    const double f_root = real_value_at(f, x, root);
+    if (!std::isfinite(f_root) || std::abs(f_root) > 1e-8 * scale) {
+        return std::nullopt;
+    }
+    if (a < 0 && 0 < b && std::abs(root) < 1e-10 && std::abs(real_value_at(f, x, 0)) <= std::abs(f_root)) {
+        root = 0;
+    }
+    return root;
+}
+
+MathSdkStatus compute_solve_numeric(
+    const char *equation,
+    const char *variable,
+    const char *lower,
+    const char *upper,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    if (out_result == nullptr || out_error == nullptr) {
+        return MATHSDK_STATUS_INVALID_ARGUMENT;
+    }
+
+    *out_result = nullptr;
+    *out_error = nullptr;
+
+    if (is_blank(equation) || is_blank(variable) || is_blank(lower) || is_blank(upper)) {
+        return write_error(
+            MATHSDK_STATUS_INVALID_ARGUMENT,
+            "equation, variable, lower and upper are required",
+            out_error
+        );
+    }
+
+    try {
+        const auto parsed_var = mathsdk::parse(variable);
+        if (!SymEngine::is_a<SymEngine::Symbol>(*parsed_var)) {
+            return write_error(
+                MATHSDK_STATUS_INVALID_ARGUMENT,
+                "variable must be a single symbol, e.g. \"x\"",
+                out_error
+            );
+        }
+        const auto x = SymEngine::rcp_static_cast<const SymEngine::Symbol>(parsed_var);
+        double a = 0;
+        double b = 0;
+        if (!real_bound(lower, a) || !real_bound(upper, b) || !(a < b)) {
+            return write_error(
+                MATHSDK_STATUS_INVALID_ARGUMENT,
+                "lower and upper must be real numbers with lower < upper",
+                out_error
+            );
+        }
+        const auto f = parse_zero_form(equation);
+        for (const auto &symbol : SymEngine::free_symbols(*f)) {
+            if (!SymEngine::eq(*symbol, *x)) {
+                return write_error(
+                    MATHSDK_STATUS_INVALID_ARGUMENT,
+                    ("the equation can only contain " + x->get_name()).c_str(),
+                    out_error
+                );
+            }
+        }
+        mathsdk::Expr numerator;
+        mathsdk::Expr denominator;
+        SymEngine::as_numer_denom(f, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+        auto denominators = mathsdk::typed_denominators(equation);
+        denominators.push_back(denominator);
+
+        constexpr int intervals = 1000;
+        std::vector<double> points(intervals + 1);
+        std::vector<double> values(intervals + 1);
+        double largest = -1;
+        for (int k = 0; k <= intervals; ++k) {
+            points[k] = a + (b - a) * k / intervals;
+            values[k] = real_value_at(f, x, points[k]);
+            if (std::isfinite(values[k])) {
+                largest = std::max(largest, std::abs(values[k]));
+            }
+            if (k > 0 && values[k] == 0 && values[k - 1] == 0) {
+                return write_error(
+                    MATHSDK_STATUS_NOT_IMPLEMENTED,
+                    "the solutions fill an interval; only isolated roots are listed",
+                    out_error
+                );
+            }
+        }
+        if (largest >= 0 && largest <= 1e-12) {
+            return write_error(
+                MATHSDK_STATUS_NOT_IMPLEMENTED,
+                "every value tried is a solution; only isolated roots are listed",
+                out_error
+            );
+        }
+
+        boost::json::array json_roots;
+        const auto keep = [&](double root, int from, int to) {
+            if (!zeroes_a_denominator(denominators, x, root, points[from], points[to])) {
+                const auto polished = mathsdk::polished_root(f, x, points[from], points[to]);
+                json_roots.push_back(boost::json::string(
+                    polished ? *polished : mathsdk::str(SymEngine::real_double(root))
+                ));
+            }
+        };
+        for (int k = 0; k <= intervals; ++k) {
+            if (values[k] == 0) {
+                keep(points[k], std::max(k - 1, 0), std::min(k + 1, intervals));
+                continue;
+            }
+            if (k < intervals && std::isfinite(values[k]) && std::isfinite(values[k + 1]) && values[k + 1] != 0
+                && (values[k] < 0) != (values[k + 1] < 0)) {
+                if (const auto root = crossing(f, x, points[k], points[k + 1], values[k], values[k + 1])) {
+                    keep(*root, k, k + 1);
+                }
+            }
+        }
+        return write_result(boost::json::serialize(json_roots), out_result, out_error);
+    } catch (SymEngine::SymEngineException &error) {
+        return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
+    } catch (const std::exception &error) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
+    } catch (...) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
+    }
+}
+
+std::string bound_str(const mathsdk::Expr &bound, const char *infinity)
+{
+    return bound.is_null() ? infinity : mathsdk::str(bound);
+}
+
+MathSdkStatus compute_solve_inequality(
+    const char *inequality,
+    const char *variable,
+    char **out_result,
+    char **out_error,
+    StepTrace *trace
+) noexcept
+{
+    if (out_result == nullptr || out_error == nullptr) {
+        return MATHSDK_STATUS_INVALID_ARGUMENT;
+    }
+
+    *out_result = nullptr;
+    *out_error = nullptr;
+
+    if (is_blank(inequality) || is_blank(variable)) {
+        return write_error(
+            MATHSDK_STATUS_INVALID_ARGUMENT,
+            "inequality and variable are required",
+            out_error
+        );
+    }
+
+    try {
+        const auto parsed_var = mathsdk::parse(variable);
+        if (!SymEngine::is_a<SymEngine::Symbol>(*parsed_var)) {
+            return write_error(
+                MATHSDK_STATUS_INVALID_ARGUMENT,
+                "variable must be a single symbol, e.g. \"x\"",
+                out_error
+            );
+        }
+        const auto symbol = SymEngine::rcp_static_cast<const SymEngine::Symbol>(parsed_var);
+
+        const std::string text(inequality);
+        const auto relation = text.find_first_of("<>");
+        const std::size_t length = relation != std::string::npos && text.compare(relation + 1, 1, "=") == 0 ? 2 : 1;
+        if (relation == std::string::npos
+            || text.find_first_of("<>=!", relation + length) != std::string::npos
+            || text.find_first_of("=!") < relation) {
+            return write_error(
+                MATHSDK_STATUS_INVALID_ARGUMENT,
+                "the inequality needs exactly one of <, <=, > or >=",
+                out_error
+            );
+        }
+        const auto lhs_text = text.substr(0, relation);
+        const auto rhs_text = text.substr(relation + length);
+        mathsdk::Inequality problem{
+            mathsdk::parse(lhs_text),
+            mathsdk::parse(rhs_text),
+            text.substr(relation, length),
+            mathsdk::typed_denominators(lhs_text),
+        };
+        const auto symbols = SymEngine::free_symbols(*SymEngine::sub(problem.lhs, problem.rhs));
+        const auto other_symbol = std::find_if(symbols.begin(), symbols.end(), [&](const auto &each) {
+            return !SymEngine::eq(*each, *symbol);
+        });
+        if (other_symbol != symbols.end()) {
+            const auto message = "the solution depends on " + mathsdk::str(*other_symbol)
+                + "; the inequality can only contain " + symbol->get_name();
+            return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, message.c_str(), out_error);
+        }
+
+        const auto rhs_denominators = mathsdk::typed_denominators(rhs_text);
+        problem.denominators.insert(problem.denominators.end(), rhs_denominators.begin(), rhs_denominators.end());
+        const auto intervals = mathsdk::inequality_solution(problem, symbol, nullptr);
+        explain(
+            trace,
+            "solve_inequality",
+            text,
+            mathsdk::intervals_str(intervals),
+            [&](StepTrace &steps) { mathsdk::inequality_solution(problem, symbol, &steps); }
+        );
+
+        boost::json::array json_intervals;
+        for (const auto &interval : intervals) {
+            json_intervals.push_back(boost::json::object{
+                {"lower", bound_str(interval.lower, "-oo")},
+                {"upper", bound_str(interval.upper, "oo")},
+                {"lower_closed", interval.lower_closed},
+                {"upper_closed", interval.upper_closed},
+            });
+        }
+        return write_result(boost::json::serialize(json_intervals), out_result, out_error);
+    } catch (SymEngine::SymEngineException &error) {
+        return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
+    } catch (const std::exception &error) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
+    } catch (...) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
+    }
+}
+
+MathSdkStatus compute_solve_trigonometric(
+    const char *equation,
+    const char *variable,
+    char **out_result,
+    char **out_error,
+    StepTrace *trace
+) noexcept
+{
+    if (out_result == nullptr || out_error == nullptr) {
+        return MATHSDK_STATUS_INVALID_ARGUMENT;
+    }
+
+    *out_result = nullptr;
+    *out_error = nullptr;
+
+    if (is_blank(equation) || is_blank(variable)) {
+        return write_error(
+            MATHSDK_STATUS_INVALID_ARGUMENT,
+            "equation and variable are required",
+            out_error
+        );
+    }
+
+    try {
+        const auto parsed_var = mathsdk::parse(variable);
+        if (!SymEngine::is_a<SymEngine::Symbol>(*parsed_var)) {
+            return write_error(
+                MATHSDK_STATUS_INVALID_ARGUMENT,
+                "variable must be a single symbol, e.g. \"x\"",
+                out_error
+            );
+        }
+        const auto symbol = SymEngine::rcp_static_cast<const SymEngine::Symbol>(parsed_var);
+
+        const auto denominators = mathsdk::typed_denominators(equation);
+        const auto families = mathsdk::trigonometric_families(equation, denominators, symbol, nullptr);
+        explain(
+            trace,
+            "solve_trigonometric",
+            std::string(equation),
+            mathsdk::families_str(families, symbol),
+            [&](StepTrace &steps) { mathsdk::trigonometric_families(equation, denominators, symbol, &steps); }
+        );
+        boost::json::array json_families;
+        for (const auto &family : families) {
+            json_families.push_back(boost::json::object{
+                {"value", mathsdk::str(family.value)},
+                {"period", mathsdk::str(family.period)},
+            });
+        }
+        return write_result(boost::json::serialize(json_families), out_result, out_error);
+    } catch (SymEngine::SymEngineException &error) {
+        return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
+    } catch (const std::exception &error) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
+    } catch (...) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
+    }
+}
+
+MathSdkStatus compute_evaluate_digits(
+    const char *expression,
+    int digits,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    if (out_result == nullptr || out_error == nullptr) {
+        return MATHSDK_STATUS_INVALID_ARGUMENT;
+    }
+
+    *out_result = nullptr;
+    *out_error = nullptr;
+
+    if (is_blank(expression)) {
+        return write_error(MATHSDK_STATUS_INVALID_ARGUMENT, "Expression cannot be empty", out_error);
+    }
+    if (digits < 1 || digits > 100) {
+        return write_error(MATHSDK_STATUS_INVALID_ARGUMENT, "digits must be from 1 to 100", out_error);
+    }
+
+    try {
+        const auto parsed = mathsdk::parse(expression);
+        if (SymEngine::eq(*parsed, *SymEngine::ComplexInf)) {
+            return write_error(MATHSDK_STATUS_DIVISION_BY_ZERO, "Division by zero", out_error);
+        }
+        if (SymEngine::eq(*parsed, *SymEngine::Nan)) {
+            return write_error(MATHSDK_STATUS_DOMAIN_ERROR, "Expression is undefined", out_error);
+        }
+        return write_result(mathsdk::digits_of(parsed, static_cast<unsigned>(digits)), out_result, out_error);
+    } catch (SymEngine::SymEngineException &error) {
+        return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
+    } catch (const std::exception &error) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
+    } catch (...) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
+    }
+}
+
+std::vector<std::pair<unsigned long long, unsigned>> prime_factorization(unsigned long long n)
+{
+    std::vector<std::pair<unsigned long long, unsigned>> factors;
+    for (unsigned long long p = 2; p * p <= n; ++p) {
+        unsigned exponent = 0;
+        for (; n % p == 0; n /= p) {
+            ++exponent;
+        }
+        if (exponent > 0) {
+            factors.emplace_back(p, exponent);
+        }
+    }
+    if (n > 1) {
+        factors.emplace_back(n, 1);
+    }
+    return factors;
+}
+
+// Trial division up to 10**12 stays under a million divisions. SymEngine's
+// own factorization fills a process-wide prime sieve without a lock, which
+// two isolates calling at once would race on.
+MathSdkStatus compute_prime_factors(
+    const char *number,
+    char **out_result,
+    char **out_error,
+    StepTrace *trace
+) noexcept
+{
+    if (out_result == nullptr || out_error == nullptr) {
+        return MATHSDK_STATUS_INVALID_ARGUMENT;
+    }
+
+    *out_result = nullptr;
+    *out_error = nullptr;
+
+    if (is_blank(number)) {
+        return write_error(MATHSDK_STATUS_INVALID_ARGUMENT, "number is required", out_error);
+    }
+
+    try {
+        const auto parsed = mathsdk::parse(number);
+        if (!SymEngine::is_a<SymEngine::Integer>(*parsed)) {
+            return write_error(
+                MATHSDK_STATUS_INVALID_ARGUMENT,
+                "number must be an integer, e.g. \"360\"",
+                out_error
+            );
+        }
+        const auto &integer = SymEngine::down_cast<const SymEngine::Integer &>(*parsed);
+        if (!integer.is_positive()) {
+            return write_error(
+                MATHSDK_STATUS_DOMAIN_ERROR,
+                "only integers greater than 0 have a prime factorization",
+                out_error
+            );
+        }
+        if (integer.as_integer_class() > 1000000000000LL) {
+            return write_error(
+                MATHSDK_STATUS_NOT_IMPLEMENTED,
+                "numbers above 10**12 are not factored",
+                out_error
+            );
+        }
+        const auto value = std::stoull(integer.__str__());
+        const auto factors = prime_factorization(value);
+
+        boost::json::array json_factors;
+        std::string product;
+        for (const auto &[prime, exponent] : factors) {
+            boost::json::object entry;
+            entry["prime"] = std::to_string(prime);
+            entry["exponent"] = exponent;
+            json_factors.push_back(std::move(entry));
+            product += (product.empty() ? "" : "*") + std::to_string(prime)
+                + (exponent > 1 ? "**" + std::to_string(exponent) : "");
+        }
+        const auto shown = product.empty() ? std::string("1") : product;
+        explain(trace, "prime_factorization", std::to_string(value), shown, [&](StepTrace &steps) {
+            auto rest = value;
+            for (const auto &[prime, exponent] : factors) {
+                for (unsigned i = 0; i < exponent; ++i) {
+                    steps.operation(
+                        "divide_by_prime",
+                        std::to_string(rest),
+                        std::to_string(rest / prime),
+                        std::to_string(prime)
+                    );
+                    rest /= prime;
+                }
+            }
+            steps.add("prime_factorization", std::to_string(value), shown, true);
+        });
+        return write_result(boost::json::serialize(json_factors), out_result, out_error);
+    } catch (SymEngine::SymEngineException &error) {
+        return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
+    } catch (const std::exception &error) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
     } catch (...) {
         return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
     }
 }
 
 // A difference that does not reduce to 0 can still be 0 through an identity
-// SymEngine does not apply, such as sin(x)**2 + cos(x)**2 = 1, so two
+// SymEngine does not apply, such as sqrt(x**2) = abs(x), so two
 // expressions are reported as different only where they evaluate apart.
 bool differ_numerically(
     const SymEngine::RCP<const SymEngine::Basic> &a,
@@ -1944,14 +2548,19 @@ MathSdkStatus math_sdk_evaluate_numeric(
     }
 
     try {
+        if (!SymEngine::free_symbols(*parsed).empty()) {
+            return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, "Expression has free symbols", out_error);
+        }
         const auto value = SymEngine::eval_double(*parsed);
         if (std::isnan(value)) {
             return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, "Expression has no real value", out_error);
         }
         *out_result = value;
         return MATHSDK_STATUS_OK;
+    } catch (SymEngine::SymEngineException &error) {
+        return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
-        return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, error.what(), out_error);
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
     } catch (...) {
         return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
     }
@@ -2227,10 +2836,99 @@ MathSdkStatus math_sdk_equivalent(
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
-        return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, error.what(), out_error);
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
     } catch (...) {
         return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
     }
+}
+
+MathSdkStatus math_sdk_solve_numeric(
+    const char *equation,
+    const char *variable,
+    const char *lower,
+    const char *upper,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_solve_numeric(equation, variable, lower, upper, out_result, out_error);
+}
+
+MathSdkStatus math_sdk_solve_inequality(
+    const char *inequality,
+    const char *variable,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_solve_inequality(inequality, variable, out_result, out_error, nullptr);
+}
+
+MathSdkStatus math_sdk_solve_inequality_steps(
+    const char *inequality,
+    const char *variable,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_solve_inequality(inequality, variable, out_result, out_error, trace);
+    });
+}
+
+MathSdkStatus math_sdk_solve_trigonometric(
+    const char *equation,
+    const char *variable,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_solve_trigonometric(equation, variable, out_result, out_error, nullptr);
+}
+
+MathSdkStatus math_sdk_solve_trigonometric_steps(
+    const char *equation,
+    const char *variable,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_solve_trigonometric(equation, variable, out_result, out_error, trace);
+    });
+}
+
+MathSdkStatus math_sdk_evaluate_digits(
+    const char *expression,
+    int digits,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_evaluate_digits(expression, digits, out_result, out_error);
+}
+
+MathSdkStatus math_sdk_prime_factors(
+    const char *number,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_prime_factors(number, out_result, out_error, nullptr);
+}
+
+MathSdkStatus math_sdk_prime_factors_steps(
+    const char *number,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_prime_factors(number, out_result, out_error, trace);
+    });
 }
 
 void math_sdk_free_string(char *value) noexcept

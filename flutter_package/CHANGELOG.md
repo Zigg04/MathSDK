@@ -1,5 +1,83 @@
 # Changelog
 
+## Unreleased
+
+- **New `solveNumeric`, `solveNumericAsync` and the typed
+  `solveNumericRoots`:** the real roots of any equation between two bounds,
+  with 15 significant digits, where `solve` has no exact roots.
+  `solveNumericRoots(equation: 'cos(x) = x', variable: 'x', lower: '0',
+  upper: '1')` is `[0.739085133215161]`. A root where the two sides touch
+  without crossing, such as that of `(x - 1)^2 = 0`, is not found.
+- **New `solveInequality`, `solveInequalitySteps` and the typed
+  `solveInequalityIntervals` and `solveInequalityIntervalsWithSteps`:** the
+  solution of a polynomial or rational inequality as `MathInterval`s with
+  exact bounds, and a trace that ends in a sign table. `solveInequalityIntervals(inequality: 'x^2 >= 4', variable: 'x')`
+  is `[(lower: '-oo', upper: '-2', lowerClosed: false, upperClosed: true),
+  (lower: '2', upper: 'oo', lowerClosed: true, upperClosed: false)]`.
+- **New `solveTrigonometric`, `solveTrigonometricSteps` and the typed
+  `solveTrigonometricFamilies` and `solveTrigonometricFamiliesWithSteps`:**
+  the general solution of a trigonometric equation as `MathRootFamily`s,
+  `value + k*period`, and a trace through the general solution of each
+  value. `solveTrigonometricFamilies(equation: 'sin(x) = 1/2',
+  variable: 'x')` is
+  `[(value: '(1/6)*pi', period: '2*pi'), (value: '(5/6)*pi', period: '2*pi')]`.
+- **New `MathStep.data`:** the values a step lays out, as a sealed
+  `MathStepData` to switch over: `MathCoefficients` (`identify_coefficients`),
+  `MathDiscriminant` (`discriminant`, with a `MathSign` when it is a number),
+  `MathColumnAddition` and `MathColumnSubtraction` (column arithmetic in
+  `add` and `subtract`), `MathFreeVariables` (`read_solution`),
+  `MathSignTable` (`sign_table`) and `MathReferenceAngle`
+  (`general_solution`). They were in the raw JSON only; a step without them
+  has `null`.
+- **New `evaluateDigits`:** a value to 1 to 100 significant digits.
+  `evaluateDigits('pi', digits: 32)` is
+  `3.1415926535897932384626433832795`. A value whose digits cannot be
+  confirmed, or a decimal such as `0.1`, throws
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- **New `primeFactors` and `primeFactorsSteps`, with the typed
+  `primeFactorization` and `primeFactorizationWithSteps`:** the prime
+  factorization of an integer from 1 to 10^12. `primeFactorization('360')` is
+  `[(prime: 2, exponent: 3), (prime: 3, exponent: 2), (prime: 5, exponent: 1)]`.
+- **`factorial`, `binomial`, `gcd` and `lcm` are computed in every
+  expression** once their arguments are integers: `evaluate('gcd(12, 18)')`
+  is `6`. They used to stay unevaluated.
+- **`solveLinearSystem` and `solveSystem` solve systems without a unique
+  solution** when the coefficients are rational: each free variable maps to
+  itself, `{'x': '-y + 1', 'y': 'y'}` for `x + y = 1`. An inconsistent system
+  throws `MATHSDK_STATUS_DOMAIN_ERROR` instead of
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`, and a system with more or fewer
+  equations than variables no longer throws
+  `MATHSDK_STATUS_INVALID_ARGUMENT`.
+- **`solve`, `solveRoots` and their steps solve exponential and logarithmic
+  equations** that reduce to polynomial or rational ones:
+  `solveRoots(equation: '4^x - 3*2^x + 2 = 0', variable: 'x')` is
+  `['0', '1']`, and `log(x) + log(x + 3) = log(10)` is `['2']`. They threw
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- **`equivalent` and `equivalence` recognize trigonometric and hyperbolic
+  identities:** `sin(x)^2 + cos(x)^2` against `1`, `sin(2*x)` against
+  `2*sin(x)*cos(x)` and `cosh(x)^2 - sinh(x)^2` against `1` are equivalent
+  instead of throwing `MATHSDK_STATUS_NOT_IMPLEMENTED`. A pair that is not
+  an identity is never reported as equivalent. `tan(x)` against
+  `sin(x)/cos(x)` still throws, because the zeros of `cos(x)` are not a
+  finite list.
+
+## 0.4.2
+
+Corrections: results and status codes change only where they were wrong.
+
+- **Fixed: `solveSteps` left `1.0*x` after dividing by a decimal
+  coefficient.** `0.5*x + 2 = 7` ended in `1.0*x = 10.0`; it now ends in
+  `x = 10.0`. `1.5*x = 0.5*x + 2` no longer divides both sides by `1.0`, and
+  `0.5*x**2 = 8` takes the square root of `x**2 = 16.0`. The roots are the
+  same.
+- **An unexpected native failure throws with
+  `MATHSDK_STATUS_INTERNAL_ERROR`** instead of
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`, so a bug no longer looks like an
+  unsupported input.
+- `evaluateNumeric` of an expression with free symbols, such as `x + 1`,
+  still throws with `MATHSDK_STATUS_NOT_IMPLEMENTED`, now with the message
+  `Expression has free symbols`.
+
 ## 0.4.1
 
 Corrections: 0.4.0 could return a wrong result as if it were right, or

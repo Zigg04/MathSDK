@@ -17,11 +17,13 @@
 #include <symengine/functions.h>
 #include <symengine/integer.h>
 #include <symengine/mul.h>
+#include <symengine/ntheory.h>
 #include <symengine/parser.h>
 #include <symengine/pow.h>
 #include <symengine/printers/strprinter.h>
 #include <symengine/rational.h>
 #include <symengine/subs.h>
+#include <symengine/symengine_exception.h>
 
 namespace mathsdk
 {
@@ -171,6 +173,130 @@ Expr in_school_form(const Expr &expr)
     return rewrites.empty() ? expr : SymEngine::subs(expr, rewrites);
 }
 
+bool has_trig(const SymEngine::Basic &expr)
+{
+    if (SymEngine::is_a_sub<SymEngine::TrigFunction>(expr) || SymEngine::is_a_sub<SymEngine::HyperbolicFunction>(expr)) {
+        return true;
+    }
+    const auto args = expr.get_args();
+    return std::any_of(args.begin(), args.end(), [](const Expr &arg) { return has_trig(*arg); });
+}
+
+Expr with_expanded_exponents(const Expr &expr)
+{
+    if (SymEngine::is_a<SymEngine::Pow>(*expr)) {
+        const auto &power = SymEngine::down_cast<const SymEngine::Pow &>(*expr);
+        const auto base = with_expanded_exponents(power.get_base());
+        const auto exponent = with_expanded_exponents(power.get_exp());
+        return SymEngine::pow(base, SymEngine::eq(*base, *SymEngine::E) ? SymEngine::expand(exponent) : exponent);
+    }
+    SymEngine::map_basic_basic children;
+    for (const auto &arg : expr->get_args()) {
+        const auto expanded = with_expanded_exponents(arg);
+        if (!SymEngine::eq(*expanded, *arg)) {
+            children[arg] = expanded;
+        }
+    }
+    return children.empty() ? expr : SymEngine::subs(expr, children);
+}
+
+bool reduces_to_zero(const Expr &expr)
+{
+    const auto value = SymEngine::expand(expr);
+    return SymEngine::is_a_Number(*value) && SymEngine::down_cast<const SymEngine::Number &>(*value).is_zero();
+}
+
+// As complex exponentials, sin(x)**2 + cos(x)**2 - 1 is a polynomial in
+// exp(I*x) that expand() reduces to 0. Exponents such as I*(x + y) must be
+// expanded too, before and after, or exp(I*x)*exp(-I*(x + y)) never cancels.
+bool trig_identity(const Expr &difference)
+{
+    if (!has_trig(*difference)) {
+        return false;
+    }
+    try {
+        Expr numerator;
+        Expr denominator;
+        SymEngine::as_numer_denom(
+            with_expanded_exponents(SymEngine::rewrite_as_exp(difference)),
+            SymEngine::outArg(numerator),
+            SymEngine::outArg(denominator)
+        );
+        return reduces_to_zero(with_expanded_exponents(SymEngine::expand(numerator)));
+    } catch (const SymEngine::SymEngineException &) {
+        return false;
+    }
+}
+
+const SymEngine::Integer &integer_at(const SymEngine::vec_basic &args, std::size_t index)
+{
+    return SymEngine::down_cast<const SymEngine::Integer &>(*args[index]);
+}
+
+Expr integer_function(const std::string &name, const SymEngine::vec_basic &args)
+{
+    const bool integers = std::all_of(args.begin(), args.end(), [](const Expr &arg) {
+        return SymEngine::is_a<SymEngine::Integer>(*arg);
+    });
+    if (!integers) {
+        return Expr();
+    }
+    if ((name == "gcd" || name == "lcm") && args.size() >= 2) {
+        auto value = SymEngine::rcp_static_cast<const SymEngine::Integer>(args[0]);
+        for (std::size_t i = 1; i < args.size(); ++i) {
+            value = name == "gcd" ? SymEngine::gcd(*value, integer_at(args, i)) : SymEngine::lcm(*value, integer_at(args, i));
+        }
+        return value;
+    }
+    if (name == "factorial" && args.size() == 1) {
+        const auto &n = integer_at(args, 0);
+        if (n.is_negative()) {
+            throw SymEngine::DomainError("factorial(n) needs n >= 0");
+        }
+        if (n.as_integer_class() > 1000) {
+            throw SymEngine::NotImplementedError("factorial(n) is only computed for n <= 1000");
+        }
+        return SymEngine::factorial(static_cast<unsigned long>(n.as_int()));
+    }
+    if (name == "binomial" && args.size() == 2) {
+        const auto &n = integer_at(args, 0);
+        const auto &k = integer_at(args, 1);
+        if (n.is_negative() || k.is_negative()) {
+            throw SymEngine::DomainError("binomial(n, k) needs n >= 0 and k >= 0");
+        }
+        if (n.as_integer_class() > 1000) {
+            throw SymEngine::NotImplementedError("binomial(n, k) is only computed for n <= 1000");
+        }
+        if (k.as_integer_class() > n.as_integer_class()) {
+            return SymEngine::zero;
+        }
+        return SymEngine::binomial(n, static_cast<unsigned long>(k.as_int()));
+    }
+    return Expr();
+}
+
+// SymEngine's parser reads factorial, binomial, gcd and lcm as undefined
+// functions, so they are evaluated here once their arguments are integers.
+Expr with_integer_functions(const Expr &expr)
+{
+    SymEngine::map_basic_basic children;
+    for (const auto &arg : expr->get_args()) {
+        const auto evaluated = with_integer_functions(arg);
+        if (!SymEngine::eq(*evaluated, *arg)) {
+            children[arg] = evaluated;
+        }
+    }
+    const auto rebuilt = children.empty() ? expr : SymEngine::subs(expr, children);
+    if (!SymEngine::is_a<SymEngine::FunctionSymbol>(*rebuilt)) {
+        return rebuilt;
+    }
+    const auto value = integer_function(
+        SymEngine::down_cast<const SymEngine::FunctionSymbol &>(*rebuilt).get_name(),
+        rebuilt->get_args()
+    );
+    return value.is_null() ? rebuilt : value;
+}
+
 void collect_real_values(
     const SymEngine::Basic &expr,
     const SymEngine::map_basic_basic &values,
@@ -308,7 +434,7 @@ Expr substitute_real(const Expr &expr, const SymEngine::map_basic_basic &values)
 {
     auto replacements = values;
     collect_real_values(*expr, values, replacements);
-    return replacements.empty() ? expr : SymEngine::subs(expr, replacements);
+    return with_integer_functions(replacements.empty() ? expr : SymEngine::subs(expr, replacements));
 }
 
 Expr parse(const std::string &text)
@@ -384,11 +510,11 @@ bool same_text(const std::string &a, const std::string &b)
 
 bool equivalent(const Expr &a, const Expr &b)
 {
+    const auto difference = SymEngine::sub(a, b);
     Expr numerator;
     Expr denominator;
-    SymEngine::as_numer_denom(SymEngine::sub(a, b), SymEngine::outArg(numerator), SymEngine::outArg(denominator));
-    const auto value = SymEngine::expand(in_school_form(numerator));
-    return SymEngine::is_a_Number(*value) && SymEngine::down_cast<const SymEngine::Number &>(*value).is_zero();
+    SymEngine::as_numer_denom(difference, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+    return reduces_to_zero(in_school_form(numerator)) || trig_identity(in_school_form(difference));
 }
 
 bool is_atom(const std::string &text)

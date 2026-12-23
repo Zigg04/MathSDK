@@ -2,6 +2,136 @@
 
 All notable changes to MathSDK are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `math_sdk_solve_numeric`: the real roots of any equation between two
+  bounds, as decimals, where `math_sdk_solve` has no exact roots:
+  `cos(x) = x` between `0` and `1` is `["0.739085133215161"]`, and
+  `x**5 - x - 1 = 0` is `["1.16730397826142"]`. It samples the interval in
+  1000 steps, bisects each sign change, and refines the root at 150 digits so
+  that the 15 written are right even where doubles are only noise, such as
+  `x - sin(x) = 0` at `0`. A sign change across a pole or a jump, such as
+  `tan(x)` at `pi/2`, and a root that zeroes a denominator are not roots.
+  Solutions that fill an interval are `MATHSDK_STATUS_NOT_IMPLEMENTED`. A root
+  where the two sides touch without crossing, such as that of
+  `(x - 1)**2 = 0`, is not found.
+- `math_sdk_solve_inequality` and `math_sdk_solve_inequality_steps`: the
+  real solution of a polynomial or rational inequality with `<`, `<=`, `>` or
+  `>=`, as a JSON array of intervals with exact bounds: `x**2 - 4 > 0` is
+  `[{"lower":"-oo","upper":"-2","lower_closed":false,"upper_closed":false},{"lower":"2","upper":"oo","lower_closed":false,"upper_closed":false}]`,
+  `(x - 1)/(x + 2) <= 0` is `(-2, 1]` and `x**2 <= 0` is the single point
+  `[0, 0]`. The sign is tested between consecutive critical points, so a
+  root of even multiplicity, such as `-1` in `x**2 + 2*x + 1 > 0`, splits
+  the solution instead of being missed. A zero of a denominator, including
+  one cancelled while parsing, is never part of the solution. Parameters,
+  other functions, and bounds known only through complex radicals are
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`. The steps exclude the zeros of the
+  denominator (`domain_restriction`), solve the related equation
+  (`related_equation`), build the sign table with one test value per
+  interval (`sign_table`, the table in `data.intervals`) and add the
+  endpoints the relation allows (`include_endpoints`), as
+  `(-oo, -1] U [3, oo)`.
+- `math_sdk_solve_trigonometric` and `math_sdk_solve_trigonometric_steps`:
+  the general solution of an equation in
+  `sin`, `cos` or `tan` of one argument `a*x + b`, as families
+  `x = value + k*period`: `sin(x) = 1/2` is
+  `[{"value":"(1/6)*pi","period":"2*pi"},{"value":"(5/6)*pi","period":"2*pi"}]`
+  and `sin(x) = 0` is `[{"value":"0","period":"pi"}]`, families half a period
+  apart merged. The equation may be polynomial in the function, such as
+  `2*cos(x)**2 - cos(x) - 1 = 0`, and mix `sin` and `cos` when one of them
+  appears only in even powers, rewritten with
+  `sin(x)**2 = 1 - cos(x)**2`. It does not use SymEngine's `solve_trig`,
+  which returns `sin(x) = 1/2` with wrong solutions. A zero of a denominator,
+  including one cancelled while parsing, is excluded. The steps apply the
+  Pythagorean identity (`pythagorean_identity`), substitute `u = cos(x)` and
+  solve for `u`, write each general solution as
+  `x = (1/3)*pi + 2*k*pi, x = (-1/3)*pi + 2*k*pi` (`general_solution`, with
+  `data.reference_angle`), solve for the variable when the argument is not
+  `x` (`solve_for_variable`), and reduce and merge the families
+  (`simplify_families`), as `x = 2*k*pi, x = pi + 2*k*pi` into `x = k*pi`.
+- `math_sdk_evaluate_digits`: the value of an expression to 1 to 100
+  significant digits, with Boost.Multiprecision instead of MPFR: `pi` to 32
+  digits is `3.1415926535897932384626433832795`. It is computed at 120 and
+  150 digits and written only when both agree, so a difference that cancels
+  to 0 without being simplified is `MATHSDK_STATUS_NOT_IMPLEMENTED` instead of
+  noise. A decimal such as `0.1` is also `MATHSDK_STATUS_NOT_IMPLEMENTED`: it
+  is already rounded, so write `1/10`. It adds about 285 KB to the Windows
+  library.
+- `math_sdk_prime_factors` and `math_sdk_prime_factors_steps`: the prime
+  factorization of an integer from 1 to 10**12, as
+  `[{"prime":"2","exponent":3},{"prime":"3","exponent":2},{"prime":"5","exponent":1}]`
+  for `360`. The steps divide by one prime at a time (`divide_by_prime`)
+  and end with `prime_factorization`, `360` → `2**3*3**2*5`. It factors by
+  trial division instead of with SymEngine's `prime_factor_multiplicities`,
+  which fills a process-wide prime sieve without a lock.
+- `factorial(n)`, `binomial(n, k)`, `gcd(a, b, ...)` and `lcm(a, b, ...)` are
+  computed in every function once their arguments are integers, typed or
+  substituted: `gcd(12, 18)` is `6` and `factorial(x)` at `5` is `120`. They
+  were undefined functions, so `factorial(5)` stayed `factorial(5)`.
+  `factorial` and `binomial` take `n` up to `1000`; a negative argument is
+  `MATHSDK_STATUS_DOMAIN_ERROR`, a larger `n`
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+
+### Changed
+
+- `math_sdk_solve_linear_system` solves a system with rational coefficients
+  that has no unique solution, or more or fewer equations than variables, by
+  Gauss-Jordan elimination. With infinitely many solutions each free
+  variable maps to itself: `x + y = 1` for `x,y` is
+  `{"x":"-y + 1","y":"y"}`. Such a system was
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`, or `MATHSDK_STATUS_INVALID_ARGUMENT` when
+  the counts differed. An inconsistent system, `x + y = 1; x + y = 2`, is now
+  `MATHSDK_STATUS_DOMAIN_ERROR`. With parameters or decimals it is still
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`: a pivot such as `a` could be `0`. Its
+  steps are `augmented_matrix`, `gauss_jordan` and `read_solution`, which
+  lists the free variables in `data.free_variables`. A system with a unique
+  solution keeps Cramer's rule.
+
+- `math_sdk_solve` solves exponential and logarithmic equations that reduce
+  to polynomial or rational ones, with exact roots: `4**x - 3*2**x + 2 = 0`
+  is `["0","1"]` through `t = 2**x`, `2**x = 3` is `["log(3)/log(2)"]`, and
+  `log(x) + log(x + 3) = log(10)` is `["2"]`, without the `-5` at which
+  `log(x)` is undefined. They were `MATHSDK_STATUS_NOT_IMPLEMENTED`. The
+  steps substitute (`substitution`, with the power in `operand`), solve for
+  `t` and equate the exponents (`equate_exponents`); for logarithms they
+  state the domain (`domain_restriction`), remove the logarithms
+  (`remove_logarithms`) and drop the roots outside the domain
+  (`discard_roots`). Powers of different bases, such as `2**x = 3**x`, and an
+  equation that every value solves are still
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+
+- `math_sdk_equivalent` recognizes trigonometric and hyperbolic identities:
+  `sin(x)**2 + cos(x)**2` against `1`, `sin(2*x)` against
+  `2*sin(x)*cos(x)`, `sin(x + y)` against
+  `sin(x)*cos(y) + cos(x)*sin(y)` and `cosh(x)**2 - sinh(x)**2` against `1`
+  are equivalent. They were `MATHSDK_STATUS_NOT_IMPLEMENTED`. The
+  difference is rewritten with complex exponentials and must expand to
+  exactly `0`, so a pair that is not an identity is never reported as
+  equivalent. `tan(x)` against `sin(x)/cos(x)` is still
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`: the zeros of `cos(x)`, where only one
+  of them is defined, are not a finite list.
+
+## [0.4.2] - 2026-12-20
+
+### Fixed
+
+- `math_sdk_solve_steps` left the float `1.0` in front of the variable after
+  dividing by a decimal coefficient: `0.5*x + 2 = 7` ended in
+  `1.0*x = 10.0`, and `1.5*x = 0.5*x + 2` also divided both sides by `1.0`.
+  The last step is now `x = 10.0`, the extra division is gone, and
+  `0.5*x**2 = 8` takes its square root from `x**2 = 16.0`. The roots are
+  unchanged. Steps print a `1.0` coefficient the way they print `1`.
+- An unexpected native failure (a `std::exception` that is not a SymEngine
+  error) was reported as `MATHSDK_STATUS_NOT_IMPLEMENTED`, so a bug looked
+  like an unsupported input. It is now `MATHSDK_STATUS_INTERNAL_ERROR`, as
+  the header documents.
+- `math_sdk_evaluate_numeric` of an expression with free symbols, such as
+  `x + 1`, is still `MATHSDK_STATUS_NOT_IMPLEMENTED`, now with the message
+  `Expression has free symbols`. A SymEngine error it raises keeps its own
+  status instead of becoming `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+
 ## [0.4.1] - 2026-12-19
 
 ### Changed

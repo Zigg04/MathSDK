@@ -63,7 +63,9 @@ MATHSDK_API MathSdkStatus math_sdk_evaluate(
  * reached, in order. Free it with `math_sdk_free_string`. A step that applies
  * an operation to both sides of an equation (`subtract_both_sides`,
  * `add_both_sides`, `multiply_both_sides`, `divide_both_sides`) also carries
- * an `operand` naming what was applied, such as `"9"`.
+ * an `operand` naming what was applied, such as `"9"`. Some steps also carry
+ * `data`, an object with values a client may lay out itself, such as the
+ * coefficients of `identify_coefficients` or the sign table of `sign_table`.
  *
  * `rule` is a stable snake_case identifier such as `power_rule`,
  * `quotient_rule`, `discriminant` or `cofactor_expansion`. `before` and
@@ -71,7 +73,10 @@ MATHSDK_API MathSdkStatus math_sdk_evaluate(
  * `lhs != rhs` (a value the variable cannot take),
  * comma-separated lists, `Derivative(f, x)`, `Integral(f, x)`,
  * `Integral(f, x, a, b)`, `Limit(f, x, a)`, `Matrix([[a, b], [c, d]])`,
- * `det(M)`, `adj(M)`, `transpose(M)` and `EmptySet`.
+ * `det(M)`, `adj(M)`, `transpose(M)`, `EmptySet`, inequalities such as
+ * `x**2 - 4 > 0`, unions of intervals such as `(-oo, -1] U [3, oo)` and
+ * `{0}`, and periodic families such as `x = (1/6)*pi + 2*k*pi`, where `k` is
+ * any integer (`n` when the variable is `k`).
  *
  * The trace is always non-empty. When an input falls outside the detailed
  * rule set, the trace is a single step from the input to the result.
@@ -124,6 +129,16 @@ MATHSDK_API MathSdkStatus math_sdk_derivative_steps(
     char **out_error
 ) MATHSDK_NOEXCEPT;
 
+/*
+ * Writes the roots as a JSON array, `["-2", "2"]`. Solves polynomial and
+ * rational equations, and exponential and logarithmic equations that reduce
+ * to them: `4**x - 3*2**x + 2 = 0` through `t = 2**x`, and
+ * `log(x) + log(x + 3) = log(10)` through `x*(x + 3) = 10`, keeping only the
+ * roots where every logarithm is defined. Other equations, such as
+ * `2**x = 3**x` or `sin(x) = 0`, are MATHSDK_STATUS_NOT_IMPLEMENTED;
+ * `math_sdk_solve_numeric` finds their real roots between two bounds, and
+ * `math_sdk_solve_trigonometric` the general solution of `sin(x) = 0`.
+ */
 MATHSDK_API MathSdkStatus math_sdk_solve(
     const char *equation,
     const char *variable,
@@ -139,6 +154,14 @@ MATHSDK_API MathSdkStatus math_sdk_solve_steps(
     char **out_error
 ) MATHSDK_NOEXCEPT;
 
+/*
+ * Writes `{"x": "2", "y": "1"}`. A system without a unique solution, or with
+ * more or fewer equations than variables, is row reduced when its
+ * coefficients are rational: with infinitely many solutions each free
+ * variable maps to itself (`{"x": "1 - y", "y": "y"}`), and with none it is
+ * MATHSDK_STATUS_DOMAIN_ERROR. With parameters or decimals such a system is
+ * MATHSDK_STATUS_NOT_IMPLEMENTED.
+ */
 MATHSDK_API MathSdkStatus math_sdk_solve_linear_system(
     const char *equations,
     const char *variables,
@@ -258,15 +281,145 @@ MATHSDK_API MathSdkStatus math_sdk_ode_solve_separable_steps(
  * defined, e.g. `["1"]` for `(x**2 - 1)/(x - 1)` against `x + 1`.
  *
  * Warning: only denominators restrict the domain; square roots and
- * logarithms are not compared. A comparison this function cannot decide,
- * such as `sin(x)**2 + cos(x)**2` against `1`, is
- * MATHSDK_STATUS_NOT_IMPLEMENTED, never a wrong answer.
+ * logarithms are not compared. Trigonometric and hyperbolic identities,
+ * such as `sin(2*x)` against `2*sin(x)*cos(x)`, are recognized. A
+ * comparison this function cannot decide, such as `sqrt(x**2)` against
+ * `abs(x)`, is MATHSDK_STATUS_NOT_IMPLEMENTED, never a wrong answer.
  */
 MATHSDK_API MathSdkStatus math_sdk_equivalent(
     const char *expression_a,
     const char *expression_b,
     const char *variable,
     char **out_result,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
+/*
+ * Writes the real roots of `equation` for `variable` between `lower` and
+ * `upper`, both real numbers such as `0` or `2*pi`, as decimals in increasing
+ * order: `["0.739085133215161"]` for `cos(x) = x` between `0` and `1`. Use it
+ * where math_sdk_solve has no exact roots. Each root is refined at 150 digits
+ * and written to 15; with a function such as `gamma`, refined only in double
+ * precision, the last digit can be off. A value where only one side is
+ * defined is never a root, and solutions that fill an interval, such as
+ * `x = abs(x)`, are MATHSDK_STATUS_NOT_IMPLEMENTED.
+ *
+ * Warning: a root is found where the two sides cross, sampling the interval
+ * in 1000 steps. A root where they touch without crossing, such as that of
+ * `(x - 1)**2 = 0`, and two roots closer than one step, can be missed.
+ */
+MATHSDK_API MathSdkStatus math_sdk_solve_numeric(
+    const char *equation,
+    const char *variable,
+    const char *lower,
+    const char *upper,
+    char **out_result,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
+/*
+ * Writes the real solution of `inequality`, polynomial or rational with one
+ * of <, <=, > or >=, as a JSON array of intervals in increasing order:
+ * `x**2 - 4 > 0` is `[{"lower": "-oo", "upper": "-2", "lower_closed": false,
+ * "upper_closed": false}, {"lower": "2", "upper": "oo", "lower_closed": false,
+ * "upper_closed": false}]`, `x**2 <= 0` is the single point
+ * `[{"lower": "0", "upper": "0", "lower_closed": true, "upper_closed": true}]`
+ * and `x**2 < 0` is `[]`. Bounds are exact, such as `sqrt(2)`, and a zero of
+ * a denominator is never part of the solution. An equation, a chain such as
+ * `1 < x < 3`, or a missing comparison is MATHSDK_STATUS_INVALID_ARGUMENT;
+ * parameters, other functions, and bounds that are roots of a polynomial of
+ * degree 3 or more without an exact real form are
+ * MATHSDK_STATUS_NOT_IMPLEMENTED. The steps bring it to `p/q > 0`
+ * (`move_terms`, `common_denominator`), exclude the zeros of `q`
+ * (`domain_restriction`), solve `p = 0` (`related_equation`), test one value
+ * in each interval between the zeros of `p` and `q` (`sign_table`, whose
+ * `data.intervals` lists each interval with its `test` value and its `sign`)
+ * and add the zeros of `p` that the relation allows (`include_endpoints`).
+ */
+MATHSDK_API MathSdkStatus math_sdk_solve_inequality(
+    const char *inequality,
+    const char *variable,
+    char **out_result,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
+MATHSDK_API MathSdkStatus math_sdk_solve_inequality_steps(
+    const char *inequality,
+    const char *variable,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
+/*
+ * Writes the general solution of a trigonometric equation as a JSON array of
+ * families, each meaning `variable = value + k*period` for every integer k,
+ * with `value` in [0, period) and in increasing order: `sin(x) = 1/2` is
+ * `[{"value": "(1/6)*pi", "period": "2*pi"}, {"value": "(5/6)*pi", "period": "2*pi"}]`
+ * and `sin(x) = 0` is `[{"value": "0", "period": "pi"}]`. Every sin, cos and
+ * tan must have the same argument `a*x + b`, with `a` rational, and the
+ * equation must be polynomial or rational in one of them, such as
+ * `2*cos(x)**2 - cos(x) - 1 = 0`; with both sin and cos, one of them only in
+ * even powers, which are rewritten with `sin(x)**2 = 1 - cos(x)**2`.
+ * `sin(x) = 2` is `[]`. Other equations, and an identity such as
+ * `sin(x)**2 + cos(x)**2 = 1`, are MATHSDK_STATUS_NOT_IMPLEMENTED. The steps
+ * rewrite even powers (`pythagorean_identity`), substitute `u = cos(x)`
+ * (`substitution`) and solve for `u`, drop the values outside [-1, 1]
+ * (`discard_roots`), write the general solution of each
+ * (`general_solution`, with `data.reference_angle`), solve it for the
+ * variable (`solve_for_variable`), and reduce the families to [0, period)
+ * and merge them (`simplify_families`).
+ */
+MATHSDK_API MathSdkStatus math_sdk_solve_trigonometric(
+    const char *equation,
+    const char *variable,
+    char **out_result,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
+MATHSDK_API MathSdkStatus math_sdk_solve_trigonometric_steps(
+    const char *equation,
+    const char *variable,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
+/*
+ * Writes the value of `expression` to `digits` significant digits, from 1 to
+ * 100: `3.1415926535897932384626433832795` for `pi` and 32, `0.125` for
+ * `1/8`, `1.606938044e+60` for `2**200` and 10. It is computed at two
+ * precisions, and a value they do not agree on to `digits` digits, such as a
+ * difference that is exactly 0 without being simplified to 0, is
+ * MATHSDK_STATUS_NOT_IMPLEMENTED rather than noise. So is a decimal such as
+ * `0.1`, which is approximate: write `1/10`.
+ */
+MATHSDK_API MathSdkStatus math_sdk_evaluate_digits(
+    const char *expression,
+    int digits,
+    char **out_result,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
+/*
+ * Writes the prime factorization of `number`, an integer from 1 to 10**12,
+ * as `[{"prime": "2", "exponent": 3}, {"prime": "3", "exponent": 2},
+ * {"prime": "5", "exponent": 1}]` for `360`, primes in increasing order, and
+ * `[]` for `1`. Below 1 it is MATHSDK_STATUS_DOMAIN_ERROR, above 10**12
+ * MATHSDK_STATUS_NOT_IMPLEMENTED. The steps divide by one prime at a time
+ * (`divide_by_prime`, with the prime as `operand`) and end with
+ * `prime_factorization`.
+ */
+MATHSDK_API MathSdkStatus math_sdk_prime_factors(
+    const char *number,
+    char **out_result,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
+MATHSDK_API MathSdkStatus math_sdk_prime_factors_steps(
+    const char *number,
+    char **out_result,
+    char **out_steps,
     char **out_error
 ) MATHSDK_NOEXCEPT;
 

@@ -6,6 +6,9 @@
 #include <initializer_list>
 #include <iostream>
 #include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -309,6 +312,127 @@ void expect_solve_contains(
     } else {
         check(false, std::string(equation) + " solve result allocation");
     }
+
+    math_sdk_free_string(result);
+    math_sdk_free_string(error);
+}
+
+void expect_solve_exact(const char *equation, const char *expected)
+{
+    char *result = nullptr;
+    char *error = nullptr;
+    const auto status = math_sdk_solve(equation, "x", &result, &error);
+
+    check(status == MATHSDK_STATUS_OK, std::string(equation) + " solve status: " + (error == nullptr ? "" : error));
+    check(
+        result != nullptr && std::strcmp(result, expected) == 0,
+        std::string(equation) + " solve result: " + (result == nullptr ? "null" : result)
+    );
+
+    math_sdk_free_string(result);
+    math_sdk_free_string(error);
+}
+
+std::string intervals_json(std::initializer_list<std::tuple<const char *, const char *, bool, bool>> intervals)
+{
+    std::string json = "[";
+    for (const auto &[lower, upper, lower_closed, upper_closed] : intervals) {
+        json += std::string(json.size() > 1 ? "," : "") + "{\"lower\":\"" + lower + "\",\"upper\":\"" + upper
+            + "\",\"lower_closed\":" + (lower_closed ? "true" : "false")
+            + ",\"upper_closed\":" + (upper_closed ? "true" : "false") + "}";
+    }
+    return json + "]";
+}
+
+void expect_inequality(const char *inequality, const std::string &expected)
+{
+    char *result = nullptr;
+    char *error = nullptr;
+    const auto status = math_sdk_solve_inequality(inequality, "x", &result, &error);
+
+    check(
+        status == MATHSDK_STATUS_OK,
+        std::string(inequality) + " inequality status: " + (error == nullptr ? "" : error)
+    );
+    check(
+        result != nullptr && expected == result,
+        std::string(inequality) + " inequality result: " + (result == nullptr ? "null" : result)
+    );
+    math_sdk_free_string(result);
+    math_sdk_free_string(error);
+
+    char *steps = nullptr;
+    const auto steps_status = math_sdk_solve_inequality_steps(inequality, "x", &result, &steps, &error);
+    check(
+        steps_status == MATHSDK_STATUS_OK && result != nullptr && expected == result
+            && steps != nullptr && std::strlen(steps) > 2,
+        std::string(inequality) + " inequality steps keep the result"
+    );
+    math_sdk_free_string(result);
+    math_sdk_free_string(steps);
+    math_sdk_free_string(error);
+}
+
+void expect_inequality_error(const char *inequality, const char *variable, MathSdkStatus expected)
+{
+    char *result = nullptr;
+    char *error = nullptr;
+    const auto status = math_sdk_solve_inequality(inequality, variable, &result, &error);
+
+    check(status == expected, std::string(inequality) + " inequality error status");
+    check(result == nullptr && error != nullptr, std::string(inequality) + " inequality error message");
+
+    math_sdk_free_string(result);
+    math_sdk_free_string(error);
+}
+
+std::string families_json(std::initializer_list<std::pair<const char *, const char *>> families)
+{
+    std::string json = "[";
+    for (const auto &[value, period] : families) {
+        json += std::string(json.size() > 1 ? "," : "") + "{\"value\":\"" + value + "\",\"period\":\"" + period
+            + "\"}";
+    }
+    return json + "]";
+}
+
+void expect_trigonometric(const char *equation, const std::string &expected)
+{
+    char *result = nullptr;
+    char *error = nullptr;
+    const auto status = math_sdk_solve_trigonometric(equation, "x", &result, &error);
+
+    check(
+        status == MATHSDK_STATUS_OK,
+        std::string(equation) + " trigonometric status: " + (error == nullptr ? "" : error)
+    );
+    check(
+        result != nullptr && expected == result,
+        std::string(equation) + " trigonometric result: " + (result == nullptr ? "null" : result)
+    );
+    math_sdk_free_string(result);
+    math_sdk_free_string(error);
+
+    char *steps = nullptr;
+    const auto steps_status = math_sdk_solve_trigonometric_steps(equation, "x", &result, &steps, &error);
+    check(
+        steps_status == MATHSDK_STATUS_OK && result != nullptr && expected == result
+            && steps != nullptr && std::strlen(steps) > 2,
+        std::string(equation) + " trigonometric steps keep the result"
+    );
+    math_sdk_free_string(result);
+    math_sdk_free_string(steps);
+    math_sdk_free_string(error);
+}
+
+void expect_trigonometric_error(const char *equation, const char *variable, MathSdkStatus expected)
+{
+    char *result = nullptr;
+    char *error = nullptr;
+    const auto status = math_sdk_solve_trigonometric(equation, variable, &result, &error);
+
+    check(status == expected, std::string(equation) + " trigonometric error status");
+    check(result == nullptr && error != nullptr, std::string(equation) + " trigonometric error message");
 
     math_sdk_free_string(result);
     math_sdk_free_string(error);
@@ -704,6 +828,18 @@ int main()
     expect_result("1/3 + 1/6", "1/2");
     expect_result("2*x + 3*x", "5*x");
     expect_result("2^10", "1024");
+    expect_result("gcd(12, 18)", "6");
+    expect_result("gcd(-12, 18, 30)", "6");
+    expect_result("lcm(4, 6, 10)", "60");
+    expect_result("factorial(5)", "120");
+    expect_result("factorial(0)", "1");
+    expect_result("binomial(5, 2)", "10");
+    expect_result("binomial(3, 5)", "0");
+    expect_result("factorial(gcd(12, 18)) + 1", "721");
+    expect_result("gcd(x, 4)", "gcd(x, 4)");
+    expect_error("factorial(-1)", MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_error("factorial(1001)", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_error("binomial(-2, 1)", MATHSDK_STATUS_DOMAIN_ERROR);
     expect_result("sqrt(16)", "4");
     expect_error("", MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_error("2 +", MATHSDK_STATUS_PARSE_ERROR);
@@ -746,6 +882,8 @@ int main()
     expect_substitute("x^2 + 2*x + 1", "x", "3", "16");
     expect_substitute("x**(1/3)", "x", "-8", "-2");
     expect_substitute("log(abs(x))", "x", "-E", "1");
+    expect_substitute("factorial(x) + gcd(x, 4)", "x", "5", "121");
+    expect_substitute("(-factorial(x))**(1/3)", "x", "2", "-2**(1/3)");
     expect_substitute("x**(2/3) + 1", "x", "-8", "5");
     expect_substitute("sqrt(x)", "x", "-4", "2*I");
     {
@@ -808,12 +946,197 @@ int main()
     expect_solve_contains("1/x = 2", "x", {"1/2"});
     expect_solve_contains("(x + 1)*(x - 2) = 0", "x", {"-1", "2"});
     expect_solve_error("sqrt(x) = 3", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
-    expect_solve_error("exp(x) = 1", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    for (const auto &[equation, expected] : std::vector<std::pair<const char *, const char *>>{
+             {"2^(x+1) = 8", "[\"2\"]"},
+             {"exp(x) = 1", "[\"0\"]"},
+             {"4^x - 3*2^x + 2 = 0", "[\"0\",\"1\"]"},
+             {"3^(2*x) - 4*3^x + 3 = 0", "[\"0\",\"1\"]"},
+             {"exp(2*x) - 5*exp(x) + 6 = 0", "[\"log(2)\",\"log(3)\"]"},
+             {"2^x = 3", "[\"log(3)/log(2)\"]"},
+             {"2^x + 2^(-x) = 5/2", "[\"1\",\"-1\"]"},
+             {"9^x = 27", "[\"3/2\"]"},
+             {"(1/2)^x = 8", "[\"-3\"]"},
+             {"sqrt(2)^x = 4", "[\"4\"]"},
+             {"2^(x/2) = 4", "[\"4\"]"},
+             {"4^x - 2^(x+1) = 0", "[\"1\"]"},
+             {"2^(x^2 - 3*x) = 1/4", "[\"1\",\"2\"]"},
+             {"exp(x) = -1", "[]"},
+             {"log(x) + log(x + 3) = log(10)", "[\"2\"]"},
+             {"log(x, 10) = 2", "[\"100\"]"},
+             {"log(x) = 2", "[\"exp(2)\"]"},
+             {"log(x) - log(x - 1) = log(2)", "[\"2\"]"},
+             {"log(x^2) = 2*log(3)", "[\"3\",\"-3\"]"},
+             {"log(x, 2) + log(x - 2, 2) = 3", "[\"4\"]"},
+             {"log(x - 5) = log(1 - x)", "[]"},
+         }) {
+        expect_solve_exact(equation, expected);
+    }
+    expect_solve_error("2^x = 3^x", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_solve_error("2^x = a", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_solve_error("x*2^x = 1", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_solve_error("log(x)^2 = 1", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_solve_error("log(x) + x = 2", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_solve_error("log(x) = a", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_solve_error("log(2*x) - log(x) = log(2)", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_solve_error("4^x = 2^(2*x)", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+
+    expect_inequality("x^2 - 4 > 0", intervals_json({{"-oo", "-2", false, false}, {"2", "oo", false, false}}));
+    expect_inequality("x^2 - 4 >= 0", intervals_json({{"-oo", "-2", false, true}, {"2", "oo", true, false}}));
+    expect_inequality("x^2 - 4 < 0", intervals_json({{"-2", "2", false, false}}));
+    expect_inequality("x^2 <= 0", intervals_json({{"0", "0", true, true}}));
+    expect_inequality("x^2 < 0", "[]");
+    expect_inequality("x^2 + 1 > 0", intervals_json({{"-oo", "oo", false, false}}));
+    expect_inequality("x - x >= 0", intervals_json({{"-oo", "oo", false, false}}));
+    expect_inequality("(x - 1)/(x + 2) <= 0", intervals_json({{"-2", "1", false, true}}));
+    expect_inequality("1/x > 2", intervals_json({{"0", "1/2", false, false}}));
+    expect_inequality("x^2 > 2", intervals_json({{"-oo", "-sqrt(2)", false, false}, {"sqrt(2)", "oo", false, false}}));
+    expect_inequality("(x - 1)^2*(x - 3) >= 0", intervals_json({{"1", "1", true, true}, {"3", "oo", true, false}}));
+    expect_inequality("x^3 - 6*x^2 + 11*x - 6 < 0", intervals_json({{"-oo", "1", false, false}, {"2", "3", false, false}}));
+    expect_inequality("2*x + 1 < x - 3", intervals_json({{"-oo", "-4", false, false}}));
+    expect_inequality("x^2 >= 2*x + 3", intervals_json({{"-oo", "-1", false, true}, {"3", "oo", true, false}}));
+    expect_inequality("x^2/x >= 0", intervals_json({{"0", "oo", false, false}}));
+    expect_inequality("(x^2 - 1)/(x - 1) > 0", intervals_json({{"-1", "1", false, false}, {"1", "oo", false, false}}));
+    expect_inequality("x <= 1", intervals_json({{"-oo", "1", false, true}}));
+    expect_inequality("0.5*x > 1", intervals_json({{"2.0", "oo", false, false}}));
+    for (const auto *invalid : {"x = 1", "x == 1", "x != 1", "1 < x < 3", "x <> 1", "x =< 1", "x", ""}) {
+        expect_inequality_error(invalid, "x", MATHSDK_STATUS_INVALID_ARGUMENT);
+    }
+    expect_inequality_error("x > 1", "2", MATHSDK_STATUS_INVALID_ARGUMENT);
+    expect_inequality_error("x^2 >", "x", MATHSDK_STATUS_PARSE_ERROR);
+    for (const auto *unsupported : {"x - a > 0", "sin(x) > 0", "sqrt(x) > 1", "x^3 - 3*x + 1 > 0"}) {
+        expect_inequality_error(unsupported, "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    }
+
+    const auto two_pi = "2*pi";
+    expect_trigonometric("sin(x) = 1/2", families_json({{"(1/6)*pi", two_pi}, {"(5/6)*pi", two_pi}}));
+    expect_trigonometric("sin(x) = 0", families_json({{"0", "pi"}}));
+    expect_trigonometric("cos(x) = 0", families_json({{"(1/2)*pi", "pi"}}));
+    expect_trigonometric("cos(x) = 1", families_json({{"0", two_pi}}));
+    expect_trigonometric("tan(x) = 1", families_json({{"(1/4)*pi", "pi"}}));
+    expect_trigonometric("tan(x) = -sqrt(3)", families_json({{"(2/3)*pi", "pi"}}));
+    expect_trigonometric("sin(x)^2 = 1/4", families_json({{"(1/6)*pi", "pi"}, {"(5/6)*pi", "pi"}}));
+    expect_trigonometric(
+        "2*cos(x)^2 - cos(x) - 1 = 0",
+        families_json({{"0", two_pi}, {"(2/3)*pi", two_pi}, {"(4/3)*pi", two_pi}})
+    );
+    expect_trigonometric(
+        "2*sin(x)^2 + 3*cos(x) - 3 = 0",
+        families_json({{"0", two_pi}, {"(1/3)*pi", two_pi}, {"(5/3)*pi", two_pi}})
+    );
+    expect_trigonometric("sin(2*x) = sqrt(3)/2", families_json({{"(1/6)*pi", "pi"}, {"(1/3)*pi", "pi"}}));
+    expect_trigonometric("sin(3*x) = 0", families_json({{"0", "(1/3)*pi"}}));
+    expect_trigonometric("cos(x/2) = -1", families_json({{"2*pi", "4*pi"}}));
+    expect_trigonometric("cos(-2*x) = 1/2", families_json({{"(1/6)*pi", "pi"}, {"(5/6)*pi", "pi"}}));
+    expect_trigonometric("sin(x + pi/3) = 1/2", families_json({{"(1/2)*pi", two_pi}, {"(11/6)*pi", two_pi}}));
+    expect_trigonometric("sin(-x) = 1/2", families_json({{"(7/6)*pi", two_pi}, {"(11/6)*pi", two_pi}}));
+    expect_trigonometric("sin(x) = 1/3", families_json({{"asin(1/3)", two_pi}, {"pi - asin(1/3)", two_pi}}));
+    expect_trigonometric("1/sin(x) = 2", families_json({{"(1/6)*pi", two_pi}, {"(5/6)*pi", two_pi}}));
+    expect_trigonometric("sin(x)^2/sin(x) = 0", "[]");
+    expect_trigonometric("sin(x) = 2", "[]");
+    for (const auto *unsupported : {
+             "sin(x)^2 + cos(x)^2 = 1",
+             "sin(x) = cos(x)",
+             "sin(2*x) = sin(x)",
+             "sin(x) = x",
+             "sin(x^2) = 0",
+             "x^2 = 1",
+             "x*sin(x)/x = 0",
+             "sin(a*x) = 0",
+         }) {
+        expect_trigonometric_error(unsupported, "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    }
+    expect_trigonometric_error("sin(x) = 0", "2", MATHSDK_STATUS_INVALID_ARGUMENT);
+    expect_trigonometric_error("", "x", MATHSDK_STATUS_INVALID_ARGUMENT);
+
+    expect_trace("solve rational inequality", [](char **r, char **s, char **e) {
+        return math_sdk_solve_inequality_steps("(x - 1)/(x + 2) <= 0", "x", r, s, e);
+    },
+        intervals_json({{"-2", "1", false, true}}).c_str(),
+        {"domain_restriction", "related_equation", "sign_table", "include_endpoints"});
+    expect_trace("solve quadratic inequality", [](char **r, char **s, char **e) {
+        return math_sdk_solve_inequality_steps("x^2 >= 2*x + 3", "x", r, s, e);
+    },
+        intervals_json({{"-oo", "-1", false, true}, {"3", "oo", true, false}}).c_str(),
+        {"move_terms", "related_equation", "quadratic_formula", "sign_table", "include_endpoints"});
+    for (const auto &[inequality, fragment] : std::vector<std::pair<const char *, const char *>>{
+             {"(x - 1)/(x + 2) <= 0", "{\"interval\":\"(-2, 1)\",\"test\":\"0\",\"sign\":\"negative\"}"},
+             {"(x - 1)/(x + 2) <= 0", "\"before\":\"(-2, 1)\",\"after\":\"(-2, 1]\""},
+             {"x^2 <= 0", "\"before\":\"EmptySet\",\"after\":\"{0}\""},
+             {"x^2 > 2", "\"after\":\"(-oo, -sqrt(2)) U (sqrt(2), oo)\",\"rule\":\"sign_table\""},
+             {"x^2 + 1 > 0", "{\"interval\":\"(-oo, oo)\",\"test\":\"0\",\"sign\":\"positive\"}"},
+         }) {
+        char *roots = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_solve_inequality_steps(inequality, "x", &roots, &steps, &error);
+        const std::string trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find(fragment) != std::string::npos,
+            std::string(inequality) + " trace has " + fragment + ": " + trace
+        );
+        math_sdk_free_string(roots);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+    }
+    expect_trace_error("inequality steps for an equation", [](char **r, char **s, char **e) {
+        return math_sdk_solve_inequality_steps("x = 1", "x", r, s, e);
+    }, MATHSDK_STATUS_INVALID_ARGUMENT);
+
+    expect_trace("solve trigonometric equation with the Pythagorean identity", [](char **r, char **s, char **e) {
+        return math_sdk_solve_trigonometric_steps("2*sin(x)^2 + 3*cos(x) - 3 = 0", "x", r, s, e);
+    },
+        families_json({{"0", "2*pi"}, {"(1/3)*pi", "2*pi"}, {"(5/3)*pi", "2*pi"}}).c_str(),
+        {"pythagorean_identity", "substitution", "quadratic_formula", "general_solution", "general_solution",
+         "simplify_families"});
+    expect_trace("solve trigonometric equation in 2*x", [](char **r, char **s, char **e) {
+        return math_sdk_solve_trigonometric_steps("sin(2*x) = sqrt(3)/2", "x", r, s, e);
+    }, families_json({{"(1/6)*pi", "pi"}, {"(1/3)*pi", "pi"}}).c_str(), {"general_solution", "solve_for_variable"});
+    expect_trace("solve trigonometric equation with a cancelled denominator", [](char **r, char **s, char **e) {
+        return math_sdk_solve_trigonometric_steps("sin(x)^2/sin(x) = 0", "x", r, s, e);
+    }, "[]", {"domain_restriction", "general_solution", "discard_roots"});
+    expect_trace("solve trigonometric equation without solutions", [](char **r, char **s, char **e) {
+        return math_sdk_solve_trigonometric_steps("sin(x) = 2", "x", r, s, e);
+    }, "[]", {"discard_roots"});
+    for (const auto &[equation, fragment] : std::vector<std::pair<const char *, const char *>>{
+             {"sin(x) = 0",
+              "\"before\":\"x = 2*k*pi, x = pi + 2*k*pi\",\"after\":\"x = k*pi\",\"rule\":\"simplify_families\""},
+             {"cos(x) = -1/2",
+              "\"after\":\"x = (2/3)*pi + 2*k*pi, x = (-2/3)*pi + 2*k*pi\",\"rule\":\"general_solution\","
+              "\"data\":{\"reference_angle\":\"(2/3)*pi\"}"},
+             {"tan(x) = 1", "\"after\":\"x = (1/4)*pi + k*pi\""},
+         }) {
+        char *families = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_solve_trigonometric_steps(equation, "x", &families, &steps, &error);
+        const std::string trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find(fragment) != std::string::npos,
+            std::string(equation) + " trace has " + fragment + ": " + trace
+        );
+        math_sdk_free_string(families);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+    }
+    expect_trace_error("trigonometric steps outside the rule set", [](char **r, char **s, char **e) {
+        return math_sdk_solve_trigonometric_steps("sin(x) = x", "x", r, s, e);
+    }, MATHSDK_STATUS_NOT_IMPLEMENTED);
     expect_solve_error("x*sqrt(x - 1) = 0", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
 
     expect_linear_system_contains("2*x + y = 5;x - y = 1", "x,y", {"\"x\":\"2\"", "\"y\":\"1\""});
-    expect_linear_system_error("x + y = 1;x + y = 2", "x,y", MATHSDK_STATUS_NOT_IMPLEMENTED);
-    expect_linear_system_error("x + y = 1", "x,y", MATHSDK_STATUS_INVALID_ARGUMENT);
+    expect_linear_system_error("x + y = 1;x + y = 2", "x,y", MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_linear_system_contains("x + y = 1", "x,y", {"{\"x\":\"-y + 1\",\"y\":\"y\"}"});
+    expect_linear_system_contains("x + y = 1;2*x + 2*y = 2", "x,y", {"{\"x\":\"-y + 1\",\"y\":\"y\"}"});
+    expect_linear_system_contains(
+        "x + y + z = 6;x - y = 0;2*x + z = 6",
+        "x,y,z",
+        {"{\"x\":\"(-1/2)*z + 3\",\"y\":\"(-1/2)*z + 3\",\"z\":\"z\"}"}
+    );
+    expect_linear_system_contains("x + y = 3;x - y = 1;2*x + y = 5", "x,y", {"{\"x\":\"2\",\"y\":\"1\"}"});
+    expect_linear_system_error("x + y = 3;x - y = 1;x = 5", "x,y", MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_linear_system_error("x/2 + y = 1;x + 2*y = 3", "x,y", MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_linear_system_error("a*x + y = 1;a*x + y = 2", "x,y", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_linear_system_error("0.5*x + y = 1;x + 2*y = 2", "x,y", MATHSDK_STATUS_NOT_IMPLEMENTED);
     expect_linear_system_error("", "x", MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_linear_system_error("sin(x) + y = 1;x - y = 0", "x,y", MATHSDK_STATUS_NOT_IMPLEMENTED);
     expect_linear_system_error("x*y = 1;x + y = 2", "x,y", MATHSDK_STATUS_NOT_IMPLEMENTED);
@@ -1001,6 +1324,34 @@ int main()
     expect_trace("solve x on the right", [](char **r, char **s, char **e) {
         return math_sdk_solve_steps("4 = 2*x + 1", "x", r, s, e);
     }, "[\"3/2\"]", {"swap_sides", "subtract_both_sides", "divide_both_sides"});
+    for (const auto &[equation, last] : std::vector<std::pair<const char *, const char *>>{
+             {"0.5*x + 2 = 7", "\"after\":\"x = 10.0\""},
+             {"1.5*x = 0.5*x + 2", "\"after\":\"x = 2\",\"rule\":\"simplify\""},
+             {"0.5*x**2 = 8", "\"before\":\"x**2 = 16.0\""},
+         }) {
+        char *roots = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_solve_steps(equation, "x", &roots, &steps, &error);
+        const std::string trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find(last) != std::string::npos && trace.find("1.0*x") == std::string::npos
+                && trace.find("\"operand\":\"1.0\"") == std::string::npos,
+            std::string("a decimal coefficient leaves x alone in ") + equation + ": " + trace
+        );
+        math_sdk_free_string(roots);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+    }
+    expect_trace("solve exponential equation", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("4^x - 3*2^x + 2 = 0", "x", r, s, e);
+    }, "[\"0\",\"1\"]", {"substitution", "equate_exponents", "equate_exponents"});
+    expect_trace("solve exponential equation with a discarded root", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("4^x - 2^(x+1) = 0", "x", r, s, e);
+    }, "[\"1\"]", {"substitution", "discard_roots", "equate_exponents"});
+    expect_trace("solve logarithmic equation", [](char **r, char **s, char **e) {
+        return math_sdk_solve_steps("log(x) + log(x + 3) = log(10)", "x", r, s, e);
+    }, "[\"2\"]", {"domain_restriction", "remove_logarithms", "discard_roots"});
     expect_trace("solve pure quadratic", [](char **r, char **s, char **e) {
         return math_sdk_solve_steps("2*x^2 - 8 = 0", "x", r, s, e);
     }, "[\"2\",\"-2\"]", {"add_both_sides", "divide_both_sides", "square_root_both_sides"});
@@ -1056,6 +1407,189 @@ int main()
     expect_trace("linear system", [](char **r, char **s, char **e) {
         return math_sdk_solve_linear_system_steps("x + y = 3; x - y = 1", "x,y", r, s, e);
     }, "{\"x\":\"2\",\"y\":\"1\"}", {"matrix_form", "determinant_2x2", "cramer_rule", "cramer_rule"});
+    expect_trace("underdetermined linear system", [](char **r, char **s, char **e) {
+        return math_sdk_solve_linear_system_steps("x + y = 1; 2*x + 2*y = 2", "x,y", r, s, e);
+    }, "{\"x\":\"-y + 1\",\"y\":\"y\"}", {"augmented_matrix", "gauss_jordan", "read_solution"});
+    {
+        char *value = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_solve_linear_system_steps("x + y = 1; 2*x + 2*y = 2", "x,y", &value, &steps, &error);
+        const std::string trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find("\"after\":\"Matrix([[1, 1, 1], [0, 0, 0]])\"") != std::string::npos
+                && trace.find("\"after\":\"x = -y + 1\"") != std::string::npos
+                && trace.find("\"data\":{\"free_variables\":[\"y\"]}") != std::string::npos,
+            "underdetermined system shows the reduced matrix and its free variable: " + trace
+        );
+        math_sdk_free_string(value);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+    }
+    expect_trace_error("inconsistent linear system", [](char **r, char **s, char **e) {
+        return math_sdk_solve_linear_system_steps("x + y = 1; x + y = 2", "x,y", r, s, e);
+    }, MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_trace("prime factors", [](char **r, char **s, char **e) {
+        return math_sdk_prime_factors_steps("360", r, s, e);
+    }, "[{\"prime\":\"2\",\"exponent\":3},{\"prime\":\"3\",\"exponent\":2},{\"prime\":\"5\",\"exponent\":1}]", {
+        "divide_by_prime",
+        "divide_by_prime",
+        "divide_by_prime",
+        "divide_by_prime",
+        "divide_by_prime",
+        "divide_by_prime",
+        "prime_factorization",
+    });
+    {
+        char *value = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_prime_factors_steps("360", &value, &steps, &error);
+        const std::string trace = steps == nullptr ? "" : steps;
+        check(
+            trace.find("{\"before\":\"360\",\"after\":\"180\",\"rule\":\"divide_by_prime\",\"operand\":\"2\"}") != std::string::npos
+                && trace.find("{\"before\":\"360\",\"after\":\"2**3*3**2*5\",\"rule\":\"prime_factorization\"}") != std::string::npos,
+            "prime factors divide by each prime and end with the product: " + trace
+        );
+        math_sdk_free_string(value);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
+    }
+    {
+        const auto plain = [](const char *number, const char *expected) {
+            char *value = nullptr;
+            char *error = nullptr;
+            const auto status = math_sdk_prime_factors(number, &value, &error);
+            check(
+                status == MATHSDK_STATUS_OK && value != nullptr && std::strcmp(value, expected) == 0,
+                std::string("prime factors of ") + number + ": " + (value ? value : (error ? error : "(null)"))
+            );
+            math_sdk_free_string(value);
+            math_sdk_free_string(error);
+        };
+        plain("1", "[]");
+        plain("97", "[{\"prime\":\"97\",\"exponent\":1}]");
+        plain("2**10", "[{\"prime\":\"2\",\"exponent\":10}]");
+        plain(
+            "600851475143",
+            "[{\"prime\":\"71\",\"exponent\":1},{\"prime\":\"839\",\"exponent\":1},"
+            "{\"prime\":\"1471\",\"exponent\":1},{\"prime\":\"6857\",\"exponent\":1}]"
+        );
+        plain("999999999989", "[{\"prime\":\"999999999989\",\"exponent\":1}]");
+    }
+    for (const auto &[number, expected] : std::initializer_list<std::pair<const char *, MathSdkStatus>>{
+             {"0", MATHSDK_STATUS_DOMAIN_ERROR},
+             {"-12", MATHSDK_STATUS_DOMAIN_ERROR},
+             {"1000000000001", MATHSDK_STATUS_NOT_IMPLEMENTED},
+             {"3/2", MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"x", MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"", MATHSDK_STATUS_INVALID_ARGUMENT},
+         }) {
+        const std::string input = number;
+        expect_trace_error("prime factors of \"" + input + "\"", [input](char **r, char **s, char **e) {
+            return math_sdk_prime_factors_steps(input.c_str(), r, s, e);
+        }, expected);
+    }
+    {
+        const auto numeric = [](const char *equation, const char *lower, const char *upper, const char *expected) {
+            char *value = nullptr;
+            char *error = nullptr;
+            const auto status = math_sdk_solve_numeric(equation, "x", lower, upper, &value, &error);
+            check(
+                status == MATHSDK_STATUS_OK && value != nullptr && std::strcmp(value, expected) == 0,
+                std::string("solve numeric ") + equation + ": " + (value ? value : (error ? error : "(null)"))
+            );
+            math_sdk_free_string(value);
+            math_sdk_free_string(error);
+        };
+        numeric("cos(x) = x", "0", "1", "[\"0.739085133215161\"]");
+        numeric("x^5 - x - 1 = 0", "-10", "10", "[\"1.16730397826142\"]");
+        numeric("exp(x) = 3*x", "0", "2", "[\"0.619061286735945\",\"1.51213455165784\"]");
+        numeric("x^3 - 3*x + 1 = 0", "-3", "3", "[\"-1.87938524157182\",\"0.347296355333861\",\"1.53208888623796\"]");
+        numeric("sin(x) = 0", "-1", "7", "[\"0.0\",\"3.14159265358979\",\"6.28318530717959\"]");
+        numeric("sin(x) = 0", "-1", "2", "[\"0.0\"]");
+        numeric("x^2 = 2", "-pi", "pi", "[\"-1.4142135623731\",\"1.4142135623731\"]");
+        numeric("sqrt(x) = 2", "-10", "10", "[\"4.0\"]");
+        numeric("x^2 = -1", "-5", "5", "[]");
+        numeric("tan(x) = 0", "1", "2", "[]");
+        numeric("1/(x - 1) = 0", "0", "2", "[]");
+        numeric("(x^2 - 1)/(x - 1) = 2", "0", "3", "[]");
+        numeric("x^2/x = 0", "-1", "1", "[]");
+        numeric("floor(x) = 1/2", "0", "2", "[]");
+        numeric("x - sin(x) = 0", "-1", "2", "[\"0.0\"]");
+        numeric("x^5 - 5*x^4 + 10*x^3 - 10*x^2 + 5*x - 1 = 0", "0", "3", "[\"1.0\"]");
+        numeric("0.5*x = 1.25", "0", "5", "[\"2.5\"]");
+        numeric("gamma(x) = 2", "1", "4", "[\"3.0\"]");
+    }
+    for (const auto &[equation, lower, upper, expected] : std::initializer_list<std::tuple<const char *, const char *, const char *, MathSdkStatus>>{
+             {"x = abs(x)", "-1", "1", MATHSDK_STATUS_NOT_IMPLEMENTED},
+             {"sin(x)^2 + cos(x)^2 = 1", "0", "1", MATHSDK_STATUS_NOT_IMPLEMENTED},
+             {"x = x", "0", "1", MATHSDK_STATUS_NOT_IMPLEMENTED},
+             {"x = 1", "1", "1", MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"x = 1", "2", "1", MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"x = 1", "a", "1", MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"x = 1", "-oo", "1", MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"x = 1", "I", "1", MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"x = y", "0", "1", MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"", "0", "1", MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"x +", "0", "1", MATHSDK_STATUS_PARSE_ERROR},
+         }) {
+        char *value = nullptr;
+        char *error = nullptr;
+        const auto status = math_sdk_solve_numeric(equation, "x", lower, upper, &value, &error);
+        check(
+            status == expected && value == nullptr && error != nullptr,
+            std::string("solve numeric error ") + equation + " [" + lower + ", " + upper + "]: "
+                + (value ? value : (error ? error : "(null)"))
+        );
+        math_sdk_free_string(value);
+        math_sdk_free_string(error);
+    }
+    for (const auto &[expression, digits, expected] : std::initializer_list<std::tuple<const char *, int, const char *>>{
+             {"pi", 32, "3.1415926535897932384626433832795"},
+             {"sqrt(2)", 50, "1.4142135623730950488016887242096980785696718753769"},
+             {"1/8", 50, "0.125"},
+             {"2^200", 10, "1.606938044e+60"},
+             {"factorial(30)", 5, "2.6525e+32"},
+             {"exp(pi*sqrt(163))", 40, "262537412640768743.9999999999992500725972"},
+             {"exp(pi*sqrt(163)) - 640320^3 - 744", 10, "-7.499274028e-13"},
+             {"E", 20, "2.7182818284590452354"},
+             {"log(10)", 20, "2.302585092994045684"},
+             {"atan(1)*4 - pi + 1", 5, "1"},
+             {"(1 - pi)^(1/3)", 12, "-1.28897834971"},
+         }) {
+        char *value = nullptr;
+        char *error = nullptr;
+        const auto status = math_sdk_evaluate_digits(expression, digits, &value, &error);
+        check(
+            status == MATHSDK_STATUS_OK && value != nullptr && std::strcmp(value, expected) == 0,
+            std::string("digits of ") + expression + ": " + (value ? value : (error ? error : "(null)"))
+        );
+        math_sdk_free_string(value);
+        math_sdk_free_string(error);
+    }
+    for (const auto &[expression, digits, expected] : std::initializer_list<std::tuple<const char *, int, MathSdkStatus>>{
+             {"sin(pi/7)^2 + cos(pi/7)^2 - 1", 10, MATHSDK_STATUS_NOT_IMPLEMENTED},
+             {"0.1", 10, MATHSDK_STATUS_NOT_IMPLEMENTED},
+             {"x + 1", 10, MATHSDK_STATUS_NOT_IMPLEMENTED},
+             {"log(-1)", 10, MATHSDK_STATUS_NOT_IMPLEMENTED},
+             {"asin(2)", 10, MATHSDK_STATUS_NOT_IMPLEMENTED},
+             {"gamma(1/3)", 10, MATHSDK_STATUS_NOT_IMPLEMENTED},
+             {"1/0", 10, MATHSDK_STATUS_DIVISION_BY_ZERO},
+             {"pi", 0, MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"pi", 101, MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"", 10, MATHSDK_STATUS_INVALID_ARGUMENT},
+         }) {
+        char *value = nullptr;
+        char *error = nullptr;
+        const auto status = math_sdk_evaluate_digits(expression, digits, &value, &error);
+        check(
+            status == expected && value == nullptr && error != nullptr,
+            std::string("digits error ") + expression + ": " + (value ? value : (error ? error : "(null)"))
+        );
+        math_sdk_free_string(value);
+        math_sdk_free_string(error);
+    }
     expect_trace("limit direct", [](char **r, char **s, char **e) {
         return math_sdk_limit_steps("x^2 + 1", "x", "2", 0, r, s, e);
     }, "5", {"direct_substitution"});
@@ -1556,7 +2090,16 @@ int main()
     expect_equivalent("x + y", "y + x", "{\"equivalent\":true,\"differ_at\":[]}");
     expect_equivalent("1/sin(x)", "1/sin(x)", "{\"equivalent\":true,\"differ_at\":[]}");
     expect_equivalent("sin(x)", "cos(x)", "{\"equivalent\":false,\"differ_at\":[]}");
-    expect_equivalent_error("sin(x)^2 + cos(x)^2", "1", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_equivalent("sin(x)^2 + cos(x)^2", "1", "{\"equivalent\":true,\"differ_at\":[]}");
+    expect_equivalent("sin(2*x)", "2*sin(x)*cos(x)", "{\"equivalent\":true,\"differ_at\":[]}");
+    expect_equivalent("cos(x)^4 - sin(x)^4", "cos(2*x)", "{\"equivalent\":true,\"differ_at\":[]}");
+    expect_equivalent("sin(x + y)", "sin(x)*cos(y) + cos(x)*sin(y)", "{\"equivalent\":true,\"differ_at\":[]}");
+    expect_equivalent("sin(3*x)", "3*sin(x) - 4*sin(x)^3", "{\"equivalent\":true,\"differ_at\":[]}");
+    expect_equivalent("cosh(x)^2 - sinh(x)^2", "1", "{\"equivalent\":true,\"differ_at\":[]}");
+    expect_equivalent("sin(2*x)", "2*sin(x)", "{\"equivalent\":false,\"differ_at\":[]}");
+    expect_equivalent("sin(x)^2", "sin(x^2)", "{\"equivalent\":false,\"differ_at\":[]}");
+    expect_equivalent_error("sqrt(x^2)", "abs(x)", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_equivalent_error("tan(x)", "sin(x)/cos(x)", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
     expect_equivalent_error("1/sin(x)", "1", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
     expect_equivalent_error("x", "x", "2", MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_equivalent_error("", "x", "x", MATHSDK_STATUS_INVALID_ARGUMENT);

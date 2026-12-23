@@ -68,6 +68,21 @@ exactly as the C ABI produced it. Typed accessors parse that for you:
 sdk.solveRoots(equation: 'x^2 - 4 = 0', variable: 'x');   // ['2', '-2']
 sdk.solveSystem(equations: '2*x + y = 5;x - y = 1', variables: 'x,y');
                                                           // {'x': '2', 'y': '1'}
+sdk.solveSystem(equations: 'x + y = 1;2*x + 2*y = 2', variables: 'x,y');
+                                                     // {'x': '-y + 1', 'y': 'y'}
+
+sdk.solveNumericRoots(equation: 'cos(x) = x', variable: 'x', lower: '0', upper: '1');
+                                                     // [0.739085133215161]
+
+sdk.solveInequalityIntervals(inequality: 'x^2 >= 4', variable: 'x');
+// [(lower: '-oo', upper: '-2', lowerClosed: false, upperClosed: true),
+//  (lower: '2', upper: 'oo', lowerClosed: true, upperClosed: false)]
+
+sdk.solveTrigonometricFamilies(equation: 'sin(x) = 1/2', variable: 'x');
+// [(value: '(1/6)*pi', period: '2*pi'), (value: '(5/6)*pi', period: '2*pi')]
+
+sdk.primeFactorization('360');
+// [(prime: 2, exponent: 3), (prime: 3, exponent: 2), (prime: 5, exponent: 1)]
 
 final inverse = sdk.matrix(operation: 'inverse', matrixA: '2;2;1,2,3,4');
 inverse[(row: 0, column: 0)];                             // '-2'
@@ -81,7 +96,8 @@ sdk.equivalence(
 
 Entries stay as strings because they are exact values — `3/2` and `x + 1` do
 not survive a `double`. The original `solve`, `solveLinearSystem`, `matrixOp`,
-and the `*Steps` methods still return the raw strings.
+`solveNumeric`, `solveInequality`, `solveTrigonometric`, `primeFactors` and
+the `*Steps` methods still return the raw strings.
 
 ## Step-by-step traces
 
@@ -100,9 +116,30 @@ rules.map((step) => step.rule);
 Every operation has a step-by-step variant: `evaluateWithSteps`,
 `substituteWithSteps`, `derivativeWithSteps`, `solveRootsWithSteps`,
 `solveSystemWithSteps`, `limitWithSteps`, `integralWithSteps`,
-`seriesWithSteps`, `matrixOpWithSteps` and `odeSolveSeparableWithSteps`.
+`seriesWithSteps`, `matrixOpWithSteps`, `odeSolveSeparableWithSteps`,
+`solveInequalityIntervalsWithSteps`, `solveTrigonometricFamiliesWithSteps`
+and `primeFactorizationWithSteps`.
 Each returns exactly what the plain call returns, plus the `MathStep`s that
 led there. The raw `*Steps` methods return the trace as JSON.
+
+Some steps carry values to lay out yourself in `MathStep.data`, a sealed
+`MathStepData`: `MathCoefficients` and `MathDiscriminant` in a quadratic,
+`MathColumnAddition` and `MathColumnSubtraction` for column arithmetic,
+`MathFreeVariables` in a system, `MathSignTable` in an inequality and
+`MathReferenceAngle` in a trigonometric equation. It is `null` on the rest.
+
+```dart
+final (_, steps) = sdk.solveInequalityIntervalsWithSteps(
+  inequality: '(x - 1)/(x + 2) <= 0',
+  variable: 'x',
+);
+for (final step in steps) {
+  if (step.data case MathSignTable(:final intervals)) {
+    intervals.first;
+    // (interval: '(-oo, -2)', test: '-3', sign: MathSign.positive)
+  }
+}
+```
 
 ## Errors
 

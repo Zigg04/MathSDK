@@ -85,6 +85,10 @@ target_sources(mathsdk PRIVATE
   native/src/calculus_steps.cpp
   native/src/algebra_steps.cpp
   native/src/symbolic_integral.cpp
+  native/src/precise_value.cpp
+  native/src/exponential_equations.cpp
+  native/src/inequalities.cpp
+  native/src/trigonometric_equations.cpp
 )
 target_compile_features(mathsdk PRIVATE cxx_std_17)
 target_compile_definitions(mathsdk PRIVATE

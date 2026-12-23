@@ -21,6 +21,194 @@ void main() {
       );
     });
 
+    test('solveSystem maps a free variable to itself', () {
+      expect(
+        sdk.solveSystem(equations: 'x + y = 1;2*x + 2*y = 2', variables: 'x,y'),
+        {'x': '-y + 1', 'y': 'y'},
+      );
+      expect(
+        () =>
+            sdk.solveSystem(equations: 'x + y = 1;x + y = 2', variables: 'x,y'),
+        throwsA(
+          isA<MathSdkException>().having(
+            (e) => e.status,
+            'status',
+            MathSdkStatus.MATHSDK_STATUS_DOMAIN_ERROR,
+          ),
+        ),
+      );
+    });
+
+    test('solveNumericRoots returns the roots as doubles', () {
+      expect(
+        sdk.solveNumericRoots(
+          equation: 'x^2 = 2',
+          variable: 'x',
+          lower: '-pi',
+          upper: 'pi',
+        ),
+        [-1.4142135623731, 1.4142135623731],
+      );
+    });
+
+    test('solveInequalityIntervals returns each interval with its ends', () {
+      expect(
+        sdk.solveInequalityIntervals(inequality: 'x^2 >= 4', variable: 'x'),
+        [
+          (lower: '-oo', upper: '-2', lowerClosed: false, upperClosed: true),
+          (lower: '2', upper: 'oo', lowerClosed: true, upperClosed: false),
+        ],
+      );
+      expect(
+        sdk.solveInequalityIntervals(inequality: 'x^2 < 0', variable: 'x'),
+        isEmpty,
+      );
+      expect(
+        () => sdk.solveInequalityIntervals(inequality: 'x = 1', variable: 'x'),
+        throwsA(
+          isA<MathSdkException>().having(
+            (error) => error.status,
+            'status',
+            MathSdkStatus.MATHSDK_STATUS_INVALID_ARGUMENT,
+          ),
+        ),
+      );
+    });
+
+    test('solveTrigonometricFamilies returns each value with its period', () {
+      expect(
+        sdk.solveTrigonometricFamilies(equation: 'sin(x) = 1/2', variable: 'x'),
+        [
+          (value: '(1/6)*pi', period: '2*pi'),
+          (value: '(5/6)*pi', period: '2*pi'),
+        ],
+      );
+      expect(
+        sdk.solveTrigonometricFamilies(equation: 'sin(x) = 0', variable: 'x'),
+        [(value: '0', period: 'pi')],
+      );
+    });
+
+    test('solveInequalityIntervalsWithSteps ends in the intervals', () {
+      final (intervals, steps) = sdk.solveInequalityIntervalsWithSteps(
+        inequality: '(x - 1)/(x + 2) <= 0',
+        variable: 'x',
+      );
+      expect(intervals, [
+        (lower: '-2', upper: '1', lowerClosed: false, upperClosed: true),
+      ]);
+      expect(steps.map((step) => step.rule), [
+        'domain_restriction',
+        'related_equation',
+        'add_both_sides',
+        'simplify',
+        'verify_solution',
+        'sign_table',
+        'include_endpoints',
+      ]);
+      expect(steps.last.after, '(-2, 1]');
+    });
+
+    test('solveTrigonometricFamiliesWithSteps ends in the families', () {
+      final (families, steps) = sdk.solveTrigonometricFamiliesWithSteps(
+        equation: 'sin(x) = 0',
+        variable: 'x',
+      );
+      expect(families, [(value: '0', period: 'pi')]);
+      expect(steps.map((step) => step.rule), [
+        'general_solution',
+        'simplify_families',
+      ]);
+      expect(steps.last.after, 'x = k*pi');
+    });
+
+    test('steps carry their data as typed values', () {
+      MathStepData? dataOf(List<MathStep> steps, String rule) =>
+          steps.firstWhere((step) => step.rule == rule).data;
+
+      final (_, quadratic) = sdk.solveRootsWithSteps(
+        equation: 'x^2 - 5*x + 6 = 0',
+        variable: 'x',
+      );
+      expect(
+        dataOf(quadratic, 'identify_coefficients'),
+        isA<MathCoefficients>()
+            .having((data) => data.a, 'a', '1')
+            .having((data) => data.b, 'b', '-5')
+            .having((data) => data.c, 'c', '6'),
+      );
+      expect(
+        dataOf(quadratic, 'discriminant'),
+        isA<MathDiscriminant>()
+            .having((data) => data.value, 'value', '1')
+            .having((data) => data.sign, 'sign', MathSign.positive),
+      );
+      expect(dataOf(quadratic, 'quadratic_formula'), isNull);
+
+      final (_, addition) = sdk.evaluateWithSteps('99 + 1');
+      expect(
+        dataOf(addition, 'add'),
+        isA<MathColumnAddition>().having((data) => data.columns, 'columns', [
+          (top: 9, bottom: 1, write: 0, carry: 1),
+          (top: 9, bottom: null, write: 0, carry: 1),
+        ]),
+      );
+
+      final (_, subtraction) = sdk.evaluateWithSteps('834 - 478');
+      expect(
+        dataOf(subtraction, 'subtract'),
+        isA<MathColumnSubtraction>().having(
+          (data) => data.columns.first,
+          'first column',
+          (top: 4, bottom: 8, write: 6, borrow: 1),
+        ),
+      );
+
+      final (_, system) = sdk.solveSystemWithSteps(
+        equations: 'x + y = 1',
+        variables: 'x,y',
+      );
+      expect(
+        dataOf(system, 'read_solution'),
+        isA<MathFreeVariables>().having((data) => data.names, 'names', ['y']),
+      );
+
+      final (_, inequality) = sdk.solveInequalityIntervalsWithSteps(
+        inequality: '(x - 1)/(x + 2) <= 0',
+        variable: 'x',
+      );
+      expect(
+        dataOf(inequality, 'sign_table'),
+        isA<MathSignTable>().having((data) => data.intervals, 'intervals', [
+          (interval: '(-oo, -2)', test: '-3', sign: MathSign.positive),
+          (interval: '(-2, 1)', test: '0', sign: MathSign.negative),
+          (interval: '(1, oo)', test: '2', sign: MathSign.positive),
+        ]),
+      );
+
+      final (_, trigonometric) = sdk.solveTrigonometricFamiliesWithSteps(
+        equation: 'cos(x) = -1/2',
+        variable: 'x',
+      );
+      expect(
+        dataOf(trigonometric, 'general_solution'),
+        isA<MathReferenceAngle>().having(
+          (data) => data.angle,
+          'angle',
+          '(2/3)*pi',
+        ),
+      );
+    });
+
+    test('primeFactorization returns each prime with its exponent', () {
+      expect(sdk.primeFactorization('360'), [
+        (prime: 2, exponent: 3),
+        (prime: 3, exponent: 2),
+        (prime: 5, exponent: 1),
+      ]);
+      expect(sdk.primeFactorization('1'), isEmpty);
+    });
+
     test('matrix parses dimensions and entries', () {
       final inverse = sdk.matrix(operation: 'inverse', matrixA: '2;2;1,2,3,4');
       expect(inverse.rowCount, 2);
@@ -199,6 +387,19 @@ void main() {
       );
       expect(solution, {'x': '2', 'y': '1'});
       expect(rules(steps).where((rule) => rule == 'cramer_rule'), hasLength(2));
+    });
+
+    test('prime factorization divides by one prime at a time', () {
+      final (factors, steps) = sdk.primeFactorizationWithSteps('12');
+      expect(factors, sdk.primeFactorization('12'));
+      expect(rules(steps), [
+        'divide_by_prime',
+        'divide_by_prime',
+        'divide_by_prime',
+        'prime_factorization',
+      ]);
+      expect([for (final step in steps) step.operand], ['2', '2', '3', null]);
+      expect(steps.last.after, '2**2*3');
     });
 
     test('definite integral evaluates both bounds', () {

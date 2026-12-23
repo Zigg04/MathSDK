@@ -1,20 +1,24 @@
 #include "steps.h"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 #include <symengine/add.h>
 #include <symengine/complex.h>
 #include <symengine/constants.h>
 #include <symengine/derivative.h>
+#include <symengine/eval_double.h>
 #include <symengine/functions.h>
 #include <symengine/mul.h>
 #include <symengine/integer.h>
 #include <symengine/parser.h>
 #include <symengine/pow.h>
 #include <symengine/rational.h>
+#include <symengine/real_double.h>
 #include <symengine/solve.h>
 #include <symengine/subs.h>
+#include <symengine/symengine_exception.h>
 #include <symengine/test_visitors.h>
 #include <symengine/visitor.h>
 
@@ -83,6 +87,20 @@ std::string entrywise(
     return out + "])";
 }
 
+std::string typed_equations(const std::vector<std::string> &equations)
+{
+    std::string typed;
+    for (const auto &equation : equations) {
+        const auto equals = equation.find('=');
+        typed += (typed.empty() ? "" : ", ")
+            + (equals == std::string::npos
+                ? canonical(equation) + " = 0"
+                : canonical(equation.substr(0, equals)) + " = "
+                    + canonical(equation.substr(equals + 1)));
+    }
+    return typed;
+}
+
 } // namespace
 
 int polynomial_degree(const Expr &poly, const Var &x)
@@ -147,6 +165,15 @@ bool is_negative_number(const Expr &value)
 {
     return SymEngine::is_a_Number(*value)
         && SymEngine::down_cast<const SymEngine::Number &>(*value).is_negative();
+}
+
+// A decimal coefficient divided by itself is the float `1.0`, which SymEngine
+// keeps in front of the term (`1.0*x`), so it is not `eq` to one.
+bool is_unit(const Expr &value)
+{
+    return eq(*value, *SymEngine::one)
+        || (SymEngine::is_a<SymEngine::RealDouble>(*value)
+            && SymEngine::down_cast<const SymEngine::RealDouble &>(*value).as_double() == 1.0);
 }
 
 std::vector<Expr> quadratic_roots(
@@ -321,7 +348,7 @@ std::string ordered(const Expr &expr, const Var &x)
         if (power == 0) {
             term = str(magnitude);
         } else {
-            if (!eq(*magnitude, *SymEngine::one)) {
+            if (!is_unit(magnitude)) {
                 term = wrap(str(magnitude)) + "*";
             }
             term += x->get_name();
@@ -417,7 +444,7 @@ void isolate_power(Expr &lhs, Expr &rhs, int power, const Var &x, StepTrace &tra
         cancel_on_both_sides(lhs, rhs, constant, 0, x, trace);
     }
     const auto coefficient = coefficient_of(lhs, x, power);
-    if (eq(*coefficient, *SymEngine::one)) {
+    if (is_unit(coefficient)) {
         return;
     }
     if (SymEngine::is_a<SymEngine::Rational>(*coefficient) || eq(*coefficient, *SymEngine::minus_one)) {
@@ -554,6 +581,62 @@ bool is_real(const Expr &value)
     }
     return true;
 }
+
+} // namespace
+
+std::vector<Expr> polynomial_roots(const Expr &poly, const Var &x)
+{
+    const auto expanded = SymEngine::expand(poly);
+    std::vector<Expr> roots;
+    if (!SymEngine::has_symbol(*expanded, *x)) {
+        return roots;
+    }
+    if (binomial_roots(expanded, x, roots)
+        || (polynomial_degree(expanded, x) >= 3 && factor_polynomial_roots(expanded, x, roots, nullptr))) {
+        return distinct_roots(roots);
+    }
+    const auto solved = SymEngine::solve(expanded, x);
+    if (!SymEngine::is_a<SymEngine::FiniteSet>(*solved)) {
+        throw SymEngine::NotImplementedError("the polynomial " + str(expanded) + " has no exact roots");
+    }
+    for (const auto &root : solved->get_args()) {
+        roots.push_back(root);
+    }
+    return distinct_roots(roots);
+}
+
+// A root that is real but written with I, such as a Cardano root of
+// t**3 - 3*t + 1, cannot be shown as a real solution.
+bool real_root(const Expr &root, double &value)
+{
+    const auto approx = SymEngine::eval_complex_double(*root);
+    const bool numerically_real = std::abs(approx.imag()) <= 1e-12 * (1 + std::abs(approx.real()));
+    if (!is_real(root)) {
+        if (numerically_real) {
+            throw SymEngine::NotImplementedError(
+                "a real root is only known through complex radicals; math_sdk_solve_numeric finds it as a decimal"
+            );
+        }
+        return false;
+    }
+    value = approx.real();
+    return true;
+}
+
+std::vector<Expr> real_roots(const Expr &poly, const Var &x)
+{
+    std::vector<Expr> roots;
+    for (const auto &root : polynomial_roots(poly, x)) {
+        double value = 0;
+        if (real_root(root, value)) {
+            roots.push_back(root);
+        }
+    }
+    return roots;
+}
+
+namespace
+{
 
 void trace_domain(
     const std::string &equation,
@@ -836,18 +919,9 @@ void trace_linear_system(
     const auto &a = matrix_form.first;
     const auto &b = matrix_form.second;
 
-    std::string typed;
-    for (const auto &equation : equations) {
-        const auto equals = equation.find('=');
-        typed += (typed.empty() ? "" : ", ")
-            + (equals == std::string::npos
-                ? canonical(equation) + " = 0"
-                : canonical(equation.substr(0, equals)) + " = "
-                    + canonical(equation.substr(equals + 1)));
-    }
     trace.add(
         "matrix_form",
-        typed,
+        typed_equations(equations),
         matrix_str(a) + "*" + column_str(symbols) + " = " + matrix_str(b),
         true
     );
@@ -873,6 +947,29 @@ void trace_linear_system(
             name + " = " + str(solution[i]),
             true
         );
+    }
+}
+
+void trace_row_reduction(
+    const std::vector<std::string> &equations,
+    const DenseMatrix &augmented,
+    const DenseMatrix &reduced,
+    const SymEngine::vec_sym &free_variables,
+    const std::string &solution,
+    StepTrace &trace
+)
+{
+    trace.add("augmented_matrix", typed_equations(equations), matrix_str(augmented), true);
+    trace.add("gauss_jordan", matrix_str(augmented), matrix_str(reduced), true);
+    trace.add("read_solution", matrix_str(reduced), solution, true);
+    if (!free_variables.empty()) {
+        boost::json::array names;
+        for (const auto &symbol : free_variables) {
+            names.push_back(boost::json::string(symbol->get_name()));
+        }
+        boost::json::object data;
+        data["free_variables"] = std::move(names);
+        trace.set_data(trace.size() - 1, std::move(data));
     }
 }
 

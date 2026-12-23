@@ -17,6 +17,7 @@ void main() {
   test('evaluate', () {
     expect(sdk.evaluate('2 + 3 * 4'), '14');
     expect(sdk.evaluate('1/3 + 1/6'), '1/2');
+    expect(sdk.evaluate('factorial(5) + gcd(12, 18)'), '126');
   });
 
   test('evaluate error', () {
@@ -126,10 +127,18 @@ void main() {
     expect(wrong.equivalent, isFalse);
     expect(wrong.differAt, isEmpty);
 
+    final identity = sdk.equivalence(
+      expressionA: 'sin(x)^2 + cos(x)^2',
+      expressionB: '1',
+      variable: 'x',
+    );
+    expect(identity.equivalent, isTrue);
+    expect(identity.differAt, isEmpty);
+
     expect(
       () => sdk.equivalent(
-        expressionA: 'sin(x)^2 + cos(x)^2',
-        expressionB: '1',
+        expressionA: 'sqrt(x^2)',
+        expressionB: 'abs(x)',
         variable: 'x',
       ),
       throwsA(
@@ -163,6 +172,32 @@ void main() {
     expect(
       await sdk.derivativeAsync(expression: 'x^3', variable: 'x'),
       '3*x**2',
+    );
+    expect(
+      await sdk.solveNumericAsync(
+        equation: 'cos(x) = x',
+        variable: 'x',
+        lower: '0',
+        upper: '1',
+      ),
+      '["0.739085133215161"]',
+    );
+  });
+
+  test('evaluateDigits', () {
+    expect(
+      sdk.evaluateDigits('pi', digits: 32),
+      '3.1415926535897932384626433832795',
+    );
+    expect(
+      () => sdk.evaluateDigits('0.1', digits: 10),
+      throwsA(
+        isA<MathSdkException>().having(
+          (e) => e.status,
+          'status',
+          MathSdkStatus.MATHSDK_STATUS_NOT_IMPLEMENTED,
+        ),
+      ),
     );
   });
 

@@ -81,16 +81,21 @@ opened through the platform's own dynamic-library APIs (e.g. Dart's
 | `math_sdk_evaluate` | Parses and canonicalizes an exact expression (arithmetic, fractions, powers, roots, constants, symbolic expressions). |
 | `math_sdk_evaluate_steps` | `math_sdk_evaluate`, plus a JSON reduction trace of the steps taken. |
 | `math_sdk_substitute` | Substitutes a symbol with a value (numeric or symbolic), then canonicalizes. |
-| `math_sdk_evaluate_numeric` | Evaluates to a `double` (no arbitrary precision — this build has no MPFR). |
+| `math_sdk_evaluate_numeric` | Evaluates to a `double`. |
+| `math_sdk_evaluate_digits` | Evaluates to 1–100 significant digits, computed at two precisions so that no digit shown is noise. |
 | `math_sdk_derivative` | Derivative with respect to a symbol, any order. |
-| `math_sdk_solve` | Single-variable equation solving; finite root sets only. |
-| `math_sdk_solve_linear_system` | Linear systems, guarded against the singular/inconsistent case before solving. |
+| `math_sdk_solve` | Single-variable equation solving: polynomial and rational equations, and exponential and logarithmic ones that reduce to them; finite root sets only. |
+| `math_sdk_solve_numeric` | Real roots of any equation in an interval, as decimals with 15 significant digits, where `math_sdk_solve` has no exact roots. |
+| `math_sdk_solve_inequality` | Polynomial and rational inequalities with `<`, `<=`, `>` or `>=`, as a JSON array of intervals with exact bounds. |
+| `math_sdk_solve_trigonometric` | General solution of an equation in one of `sin`, `cos` or `tan` of `a*x + b`, as families `value + k*period`. |
+| `math_sdk_solve_linear_system` | Linear systems by Cramer's rule; with rational coefficients, also those without a unique solution, by Gauss-Jordan elimination (each free variable maps to itself; an inconsistent system is `MATHSDK_STATUS_DOMAIN_ERROR`). |
 | `math_sdk_limit` | Limit of an expression at a point, one- or two-sided, via series expansion. |
 | `math_sdk_integral` | Indefinite or definite integral over a fixed rule table (power rule, exp/log, trig, arctangent, linearity, linear-argument substitution), verified by differentiating the result back. A definite value is also checked by numerical integration; across a pole or where the integrand is not real it is `MATHSDK_STATUS_DOMAIN_ERROR`. |
 | `math_sdk_series` | Taylor/Laurent expansion of an expression around a point. |
 | `math_sdk_matrix_op` | Determinant, inverse, transpose, addition, multiplication on dense matrices. |
 | `math_sdk_ode_solve_separable` | Closed-form solution of a separable first-order ODE. |
-| `math_sdk_*_steps` | Every operation above has a step-by-step variant (`substitute`, `derivative`, `solve`, `solve_linear_system`, `limit`, `integral`, `series`, `matrix_op`, `ode_solve_separable`) that returns the same result plus a JSON array of `{before, after, rule}` steps. |
+| `math_sdk_prime_factors` | Prime factorization of an integer from 1 to 10¹². |
+| `math_sdk_*_steps` | A step-by-step variant of each of these operations (`substitute`, `derivative`, `solve`, `solve_linear_system`, `solve_inequality`, `solve_trigonometric`, `limit`, `integral`, `series`, `matrix_op`, `ode_solve_separable`, `prime_factors`) that returns the same result plus a JSON array of `{before, after, rule}` steps. |
 | `math_sdk_equivalent` | Whether two expressions take the same value where both are defined, and the values where only one of them is defined. |
 | `math_sdk_free_string` | Releases a string returned by any of the above. |
 

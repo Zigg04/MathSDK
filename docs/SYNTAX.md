@@ -22,12 +22,16 @@ surprise is listed under [Pitfalls](#pitfalls).
 | Implicit product | `2x` | Only a number directly followed by a symbol. |
 | Grouping | `(x + 1)*(x - 1)` | |
 | Function | `sin(x)`, `log(x, 2)` | See the list below. |
-| Relation | `x < 1`, `x <= 1`, `x > 1`, `x >= 1`, `x == 1`, `x != 1` | Parsed and canonicalized (`x > 1` → `1 < x`), but no operation solves them. |
+| Relation | `x < 1`, `x <= 1`, `x > 1`, `x >= 1`, `x == 1`, `x != 1` | `math_sdk_solve_inequality` solves one with `<`, `<=`, `>` or `>=`. Elsewhere they are only parsed and canonicalized (`x > 1` → `1 < x`). |
 
 Functions with known rules: `sin`, `cos`, `tan`, `cot`, `sec`, `csc`, `asin`,
 `acos`, `atan`, `sinh`, `cosh`, `tanh`, `exp`, `log` (natural logarithm; `ln`
 is accepted and becomes `log`), `log(a, b)` (base `b`, kept as
-`log(a)/log(b)`), `sqrt`, `abs`, `floor` and `gamma`.
+`log(a)/log(b)`), `sqrt`, `abs`, `floor` and `gamma`. `factorial(n)`,
+`binomial(n, k)`, `gcd(a, b, ...)` and `lcm(a, b, ...)` are computed once
+their arguments are integers, typed or substituted: `gcd(12, 18)` is `6`, but
+`gcd(x, 4)` stays as typed. `factorial` and `binomial` take `n` up to `1000`;
+a negative argument is `MATHSDK_STATUS_DOMAIN_ERROR`.
 
 `=` is not part of an expression. It only appears in the equation arguments of
 `math_sdk_solve*` and `math_sdk_solve_linear_system*`, and in step strings.
@@ -39,7 +43,7 @@ is accepted and becomes `log`), `log(a, b)` (base `b`, kept as
 | `x(x+1)` | A call to an unknown function named `x`, not a product. | Send `x*(x+1)`. |
 | `2(x+1)`, `2 x`, `x y` | Syntax error. | Send an explicit `*`. |
 | `sen(x)` or any unknown name | An undefined function, **no error**. | Normalize names before calling (`sen` → `sin`, as ADR 0001 does for the AI). |
-| `cbrt(8)`, `factorial(5)` | Stay unevaluated. | Send `8**(1/3)` and `gamma(6)`. |
+| `cbrt(8)` | Stays unevaluated. | Send `8**(1/3)`. |
 | `(-8)**(1/3)` | `-2`: an odd root of a negative number is the real root, also when a value is substituted (`x**(1/3)` at `-8`) or an integral is evaluated at its bounds. An even root stays complex: `sqrt(-4)` is `2*I`. | Nothing; send `(-8)**(1/3)` as typed. |
 | `5!`, `3 % 2` | Unknown token. | Not supported. |
 | `x/x`, `1/(1/x)`, `exp(x)*exp(-x)` | Simplified while parsing to `1`, `x`, `1`. | `math_sdk_solve*` and `math_sdk_equivalent` still read the denominators of the typed text, so `x**2/x = 0` has no solution. A text with an implicit product such as `2x` loses them: send `2*x`. |
@@ -53,7 +57,11 @@ always written in the canonical form described below, never as typed.
 | --- | --- |
 | `variable` | A single symbol, e.g. `x`. Anything else is `MATHSDK_STATUS_INVALID_ARGUMENT`. |
 | Equation (`math_sdk_solve*`) | `lhs = rhs`, or a bare expression meaning `expression = 0`. |
+| Inequality (`math_sdk_solve_inequality`) | `lhs < rhs` with exactly one of `<`, `<=`, `>`, `>=`: `(x - 1)/(x + 2) <= 0`. A chain such as `1 < x < 3` is `MATHSDK_STATUS_INVALID_ARGUMENT`: solve `1 < x` and `x < 3`. |
+| Bounds (`math_sdk_solve_numeric`) | `lower` and `upper` are real numbers with `lower < upper`, such as `0` and `2*pi`. |
+| Digits (`math_sdk_evaluate_digits`) | An integer from `1` to `100`. |
 | System (`math_sdk_solve_linear_system*`) | Equations separated by `;`, variables by `,`: `2*x + y = 5; x - y = 1` with `x,y`. |
+| Number (`math_sdk_prime_factors*`) | An integer from `1` to `10**12`, such as `360` or `2**10`. |
 | Matrix (`math_sdk_matrix_op*`) | `rows;cols;v0,v1,...` in row-major order: `2;2;1,2,3,4`. |
 | Limit `direction` | `-1` from the left, `0` both sides, `1` from the right. |
 
@@ -63,13 +71,18 @@ always written in the canonical form described below, never as typed.
 | --- | --- |
 | `evaluate`, `substitute`, `derivative` | An expression. |
 | `evaluate_numeric` | A `double`, not a string. |
-| `solve` | A JSON array of roots, `["2","3"]`, or `[]`. Not sorted. Complex roots appear as `-1 + 2*I`. |
-| `solve_linear_system` | A JSON object, `{"x":"2","y":"1"}`. |
+| `solve` | A JSON array of roots, `["2","3"]`, or `[]`. Not sorted. Complex roots appear as `-1 + 2*I`; roots of exponential and logarithmic equations are real and exact, `log(3)/log(2)`, `exp(2)`. |
+| `solve_numeric` | A JSON array of decimals in increasing order, `["-1.4142135623731","1.4142135623731"]`, or `[]`; a root that is a whole number is written as `3.0`. |
+| `solve_inequality` | A JSON array of intervals in increasing order, `[{"lower":"-2","upper":"1","lower_closed":false,"upper_closed":true}]`, or `[]`. Unbounded ends are `-oo` and `oo`, always open; a single point is an interval whose ends are equal and closed. |
+| `solve_trigonometric` | A JSON array of families `x = value + k*period`, by increasing `value` in `[0, period)`: `[{"value":"(1/6)*pi","period":"2*pi"},{"value":"(5/6)*pi","period":"2*pi"}]`, or `[]`. Families half a period apart are merged, so `sin(x) = 0` is `[{"value":"0","period":"pi"}]`. |
+| `evaluate_digits` | A decimal with at most `digits` significant digits and no trailing zeros: `0.125`, `2.302585092994045684` for `log(10)` at 20, `1.606938044e+60` for `2**200` at 10. |
+| `solve_linear_system` | A JSON object, `{"x":"2","y":"1"}`. With infinitely many solutions each free variable maps to itself: `{"x":"-y + 1","y":"y"}`. |
 | `limit` | An expression, `oo` or `-oo`. |
 | `integral` | `F + C` when indefinite, a value when definite. Bounds may come in either order. A definite integral across a pole, or where the integrand is not real, is `MATHSDK_STATUS_DOMAIN_ERROR`. The antiderivative of `1/u` is `log(abs(u))`, without `abs` when `u` is always positive: `log(abs(x)) + C`, `(1/2)*log(x**2 + 1) + C`. |
 | `series` | Terms in increasing powers of `x - a`, then the remainder: `1 + x + (1/2)*x**2 + O(x**3)`, `exp(2) + exp(2)*(x - 2) + O((x - 2)**2)`. |
 | `matrix_op` | A matrix as `rows;cols;values`, or a value for `determinant`. |
 | `ode_solve_separable` | `G(y) = F(x) + C`, such as `log(abs(y)) = (1/2)*x**2 + C`. |
+| `prime_factors` | A JSON array of primes in increasing order with their exponents, `[{"prime":"2","exponent":3},{"prime":"3","exponent":2}]`; `[]` for `1`. |
 | `equivalent` | `{"equivalent": true, "differ_at": ["1"]}`; see the header for what it compares. |
 
 Results are written in one canonical form:
@@ -94,13 +107,18 @@ Every `*_steps` function writes a JSON array of steps:
 
 `rule` is a stable snake_case name. `operand` appears only on
 `subtract_both_sides`, `add_both_sides`, `multiply_both_sides` and
-`divide_both_sides`. `before` and `after` are display strings: an
+`divide_both_sides`. Some steps carry `data` with values to lay out:
+`sign_table` lists each interval with its `test` value and `sign`, and
+`general_solution` gives the `reference_angle`. `before` and `after` are display strings: an
 expression, or one of these forms.
 
 | Form | Example | Used by |
 | --- | --- | --- |
 | Equation | `2*x = 8` | Equation steps. |
-| Excluded value | `x != 2` | `domain_restriction`. |
+| Excluded value | `x != 2`, `sin(x) != 0` | `domain_restriction`. |
+| Inequality | `x**2 - 2*x - 3 >= 0` | Inequality steps. |
+| Interval union | `(-oo, -1] U [3, oo)`, `(-2, 1)`, `{0}` | `sign_table`, `include_endpoints`. |
+| Periodic family | `x = (1/6)*pi + 2*k*pi`, `x = k*pi` | Trigonometric steps; `k` is any integer, `n` when the variable is `k`. |
 | List, separated by `, ` | `x = 2, x = 3`, `a = 1, b = -5, c = 6`, `x != -1, x != 1` | Several roots, coefficients or excluded values. |
 | Empty set | `EmptySet` | `contradiction`. |
 | Derivative | `Derivative(x**2, x)` | Derivative rules. |
@@ -116,9 +134,10 @@ always valid input for `math_sdk_evaluate` (equations, lists, `0/0`).
 
 ## Not representable yet
 
-- Inequalities as something to solve, and intervals as results.
-- Infinite or conditional solution sets, such as the general solution of
-  `sin(x) = 0`.
-- Domains from square roots and logarithms; only denominators are tracked.
+- Solution sets that depend on a parameter, or that every value satisfies;
+  infinite sets only as the periodic families of
+  `math_sdk_solve_trigonometric`.
+- Domains from square roots, and from logarithms outside the logarithmic
+  equations of `math_sdk_solve*`; only denominators are tracked.
 - The original parentheses and term order of the input.
 - The position of a parse error: errors carry a message, not a location.

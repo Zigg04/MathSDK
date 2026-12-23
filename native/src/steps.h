@@ -1,7 +1,9 @@
 #ifndef MATHSDK_STEPS_H
 #define MATHSDK_STEPS_H
 
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifndef BOOST_ALL_NO_LIB
@@ -23,8 +25,9 @@ using Var = SymEngine::RCP<const SymEngine::Symbol>;
 // Ordered `{rule, before, after}` record of how a result was reached.
 // `before` and `after` use MathSDK's expression syntax, extended with
 // `lhs = rhs`, comma-separated lists, `Derivative(f, x)`,
-// `Integral(f, x)`, `Limit(f, x, a)`, `Matrix([[...]])`, `det(M)` and
-// `EmptySet`, so a client can typeset every step.
+// `Integral(f, x)`, `Limit(f, x, a)`, `Matrix([[...]])`, `det(M)`,
+// `EmptySet`, inequalities, interval unions such as `(-oo, -1] U {3}` and
+// periodic families `x = a + k*p`, so a client can typeset every step.
 class StepTrace
 {
 public:
@@ -66,6 +69,8 @@ private:
 Expr parse(const std::string &text);
 Expr substitute_real(const Expr &expr, const SymEngine::map_basic_basic &values);
 std::string str(const Expr &expr);
+std::string digits_of(const Expr &expr, unsigned digits);
+std::optional<std::string> polished_root(const Expr &f, const Var &x, double lo, double hi);
 bool split_square(const Expr &radicand, long long &outside, long long &inside);
 bool perfect_power(const Expr &value, long long &base, int &exponent);
 std::string canonical(const std::string &expression);
@@ -113,6 +118,62 @@ std::vector<Expr> typed_denominators(const std::string &text);
 void sort_values(std::vector<Expr> &values);
 bool excluded_values(const Expr &expr, const std::string &typed, const Var &x, std::vector<Expr> &values);
 bool binomial_roots(const Expr &poly, const Var &x, std::vector<Expr> &roots);
+std::vector<Expr> polynomial_roots(const Expr &poly, const Var &x);
+bool real_root(const Expr &root, double &value);
+std::vector<Expr> real_roots(const Expr &poly, const Var &x);
+
+bool exponential_roots(
+    const std::string &equation,
+    const Expr &zero_form,
+    const Var &x,
+    std::vector<Expr> &roots,
+    StepTrace *trace
+);
+bool logarithmic_roots(
+    const std::string &equation,
+    const Expr &zero_form,
+    const Var &x,
+    std::vector<Expr> &roots,
+    StepTrace *trace
+);
+
+std::pair<Expr, Expr> sides(const std::string &equation);
+bool solved_for(const Expr &lhs, const Expr &rhs, const Var &x);
+bool linear_in(const Expr &expr, const Var &x, Expr &slope, Expr &offset);
+
+struct RootFamily
+{
+    Expr value;
+    Expr period;
+};
+
+std::vector<RootFamily> trigonometric_families(
+    const std::string &equation,
+    const std::vector<Expr> &denominators,
+    const Var &x,
+    StepTrace *trace
+);
+std::string families_str(const std::vector<RootFamily> &families, const Var &x);
+
+// A null bound is -oo or oo.
+struct RealInterval
+{
+    Expr lower;
+    Expr upper;
+    bool lower_closed;
+    bool upper_closed;
+};
+
+struct Inequality
+{
+    Expr lhs;
+    Expr rhs;
+    std::string relation;
+    std::vector<Expr> denominators;
+};
+
+std::vector<RealInterval> inequality_solution(const Inequality &inequality, const Var &x, StepTrace *trace);
+std::string intervals_str(const std::vector<RealInterval> &intervals);
 
 int polynomial_degree(const Expr &poly, const Var &x);
 std::vector<Expr> distinct_roots(const std::vector<Expr> &roots);
@@ -142,6 +203,15 @@ void trace_linear_system(
     const SymEngine::vec_basic &system,
     const SymEngine::vec_sym &symbols,
     const SymEngine::vec_basic &solution,
+    StepTrace &trace
+);
+
+void trace_row_reduction(
+    const std::vector<std::string> &equations,
+    const SymEngine::DenseMatrix &augmented,
+    const SymEngine::DenseMatrix &reduced,
+    const SymEngine::vec_sym &free_variables,
+    const std::string &solution,
     StepTrace &trace
 );
 

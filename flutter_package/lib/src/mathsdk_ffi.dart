@@ -235,8 +235,8 @@ final class MathSdk {
     }
   }
 
-  /// Solves a linear system of [equations] for [variables]. Guarded
-  /// against singular/inconsistent systems.
+  /// Solves a linear system of [equations] for [variables]. Without a unique
+  /// solution, each free variable maps to itself; with none it throws.
   String solveLinearSystem({
     required String equations,
     required String variables,
@@ -485,6 +485,119 @@ final class MathSdk {
     }
   }
 
+  String solveNumeric({
+    required String equation,
+    required String variable,
+    required String lower,
+    required String upper,
+  }) {
+    final nativeEquation = equation.toNativeChar();
+    final nativeVariable = variable.toNativeChar();
+    final nativeLower = lower.toNativeChar();
+    final nativeUpper = upper.toNativeChar();
+    final resultOut = calloc<Pointer<Char>>();
+    final errorOut = calloc<Pointer<Char>>();
+
+    try {
+      final status = _bindings.math_sdk_solve_numeric(
+        nativeEquation,
+        nativeVariable,
+        nativeLower,
+        nativeUpper,
+        resultOut,
+        errorOut,
+      );
+      _throwIfError(status, errorOut);
+      return resultOut.value.readDartString();
+    } finally {
+      _bindings.math_sdk_free_string(resultOut.value);
+      _bindings.math_sdk_free_string(errorOut.value);
+      calloc.free(nativeEquation);
+      calloc.free(nativeVariable);
+      calloc.free(nativeLower);
+      calloc.free(nativeUpper);
+      calloc.free(resultOut);
+      calloc.free(errorOut);
+    }
+  }
+
+  String solveInequality({
+    required String inequality,
+    required String variable,
+  }) {
+    final nativeInequality = inequality.toNativeChar();
+    final nativeVariable = variable.toNativeChar();
+    final resultOut = calloc<Pointer<Char>>();
+    final errorOut = calloc<Pointer<Char>>();
+
+    try {
+      final status = _bindings.math_sdk_solve_inequality(
+        nativeInequality,
+        nativeVariable,
+        resultOut,
+        errorOut,
+      );
+      _throwIfError(status, errorOut);
+      return resultOut.value.readDartString();
+    } finally {
+      _bindings.math_sdk_free_string(resultOut.value);
+      _bindings.math_sdk_free_string(errorOut.value);
+      calloc.free(nativeInequality);
+      calloc.free(nativeVariable);
+      calloc.free(resultOut);
+      calloc.free(errorOut);
+    }
+  }
+
+  String solveTrigonometric({
+    required String equation,
+    required String variable,
+  }) {
+    final nativeEquation = equation.toNativeChar();
+    final nativeVariable = variable.toNativeChar();
+    final resultOut = calloc<Pointer<Char>>();
+    final errorOut = calloc<Pointer<Char>>();
+
+    try {
+      final status = _bindings.math_sdk_solve_trigonometric(
+        nativeEquation,
+        nativeVariable,
+        resultOut,
+        errorOut,
+      );
+      _throwIfError(status, errorOut);
+      return resultOut.value.readDartString();
+    } finally {
+      _bindings.math_sdk_free_string(resultOut.value);
+      _bindings.math_sdk_free_string(errorOut.value);
+      calloc.free(nativeEquation);
+      calloc.free(nativeVariable);
+      calloc.free(resultOut);
+      calloc.free(errorOut);
+    }
+  }
+
+  String evaluateDigits(String expression, {required int digits}) {
+    return _withOneStringResult(
+      expression,
+      (nativeExpression, resultOut, errorOut) =>
+          _bindings.math_sdk_evaluate_digits(
+            nativeExpression,
+            digits,
+            resultOut,
+            errorOut,
+          ),
+    );
+  }
+
+  String primeFactors(String number) {
+    return _withOneStringResult(
+      number,
+      (nativeNumber, resultOut, errorOut) =>
+          _bindings.math_sdk_prime_factors(nativeNumber, resultOut, errorOut),
+    );
+  }
+
   /// [substitute], plus a JSON trace of the steps taken.
   ///
   /// Every `*Steps` method returns exactly what its plain counterpart
@@ -540,7 +653,8 @@ final class MathSdk {
     ),
   );
 
-  /// [solveLinearSystem], plus a JSON trace of Cramer's rule.
+  /// [solveLinearSystem], plus a JSON trace of Cramer's rule, or of
+  /// Gauss-Jordan elimination when the solution is not unique.
   (String result, String stepsJson) solveLinearSystemSteps({
     required String equations,
     required String variables,
@@ -650,6 +764,48 @@ final class MathSdk {
           errorOut,
         ),
   );
+
+  (String result, String stepsJson) solveInequalitySteps({
+    required String inequality,
+    required String variable,
+  }) => _withSteps(
+    [inequality, variable],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_solve_inequality_steps(
+          args[0],
+          args[1],
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
+  );
+
+  (String result, String stepsJson) solveTrigonometricSteps({
+    required String equation,
+    required String variable,
+  }) => _withSteps(
+    [equation, variable],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_solve_trigonometric_steps(
+          args[0],
+          args[1],
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
+  );
+
+  (String result, String stepsJson) primeFactorsSteps(String number) =>
+      _withSteps(
+        [number],
+        (args, resultOut, stepsOut, errorOut) =>
+            _bindings.math_sdk_prime_factors_steps(
+              args[0],
+              resultOut,
+              stepsOut,
+              errorOut,
+            ),
+      );
 
   (String result, String stepsJson) _withSteps(
     List<String?> arguments,
@@ -775,6 +931,20 @@ extension MathSdkAsync on MathSdk {
     required String variable,
   }) => Isolate.run(
     () => MathSdk.open().solve(equation: equation, variable: variable),
+  );
+
+  Future<String> solveNumericAsync({
+    required String equation,
+    required String variable,
+    required String lower,
+    required String upper,
+  }) => Isolate.run(
+    () => MathSdk.open().solveNumeric(
+      equation: equation,
+      variable: variable,
+      lower: lower,
+      upper: upper,
+    ),
   );
 
   /// [MathSdk.integral] on a background isolate.
