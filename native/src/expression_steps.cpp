@@ -25,6 +25,7 @@ struct Node {
     Kind kind;
     std::string text;
     std::vector<std::unique_ptr<Node>> args;
+    std::string value;
 };
 
 using NodePtr = std::unique_ptr<Node>;
@@ -251,57 +252,230 @@ bool fraction_parts(const std::string &text, Expr &numerator, Expr &denominator)
     return true;
 }
 
+enum class Binding { Sum, Negative, Product, Power, Atom };
+
+Binding binding_of(const std::string &text)
+{
+    if (is_sum(text)) {
+        return Binding::Sum;
+    }
+    if (!text.empty() && text[0] == '-') {
+        return Binding::Negative;
+    }
+    if (is_atom(text)) {
+        return Binding::Atom;
+    }
+    int depth = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const auto c = text[i];
+        if (c == '(') {
+            ++depth;
+        } else if (c == ')') {
+            --depth;
+        } else if (depth == 0 && text.compare(i, 2, "**") == 0) {
+            ++i;
+        } else if (depth == 0 && (c == '*' || c == '/')) {
+            return Binding::Product;
+        }
+    }
+    return Binding::Power;
+}
+
+// Prints the whole expression a step belongs to, with `focus` written as
+// `text` and every part already worked out as its value. Parentheses depend
+// only on the operators around `focus` and on `text`, so two prints that
+// differ in `text` are the same outside `start`..`end`.
+class ContextPrinter
+{
+public:
+    ContextPrinter(const Node &root, const Node &focus, const std::string &text) : focus_(focus), text_(text)
+    {
+        child(root, false, true);
+    }
+
+    const std::string &out() const { return out_; }
+    boost::json::array range() const { return {start_, end_}; }
+
+private:
+    const Node &focus_;
+    const std::string &text_;
+    std::string out_;
+    std::size_t start_ = 0;
+    std::size_t end_ = 0;
+
+    const std::string &fixed_text(const Node &node) const
+    {
+        return &node == &focus_ ? text_ : node.value;
+    }
+
+    Binding binding(const Node &node) const
+    {
+        const auto &fixed = fixed_text(node);
+        if (!fixed.empty()) {
+            return binding_of(fixed);
+        }
+        switch (node.kind) {
+        case Kind::Add:
+        case Kind::Subtract:
+            return Binding::Sum;
+        case Kind::Negate:
+            return Binding::Negative;
+        case Kind::Multiply:
+        case Kind::Divide:
+            return Binding::Product;
+        case Kind::Power:
+            return Binding::Power;
+        default:
+            return Binding::Atom;
+        }
+    }
+
+    void child(const Node &node, bool parenthesized, bool leading)
+    {
+        const auto start = out_.size();
+        out_ += parenthesized ? "(" : "";
+        print(node, leading || parenthesized);
+        out_ += parenthesized ? ")" : "";
+        if (&node == &focus_) {
+            start_ = start;
+            end_ = out_.size();
+        }
+    }
+
+    void print(const Node &node, bool leading)
+    {
+        const auto &fixed = fixed_text(node);
+        if (!fixed.empty()) {
+            out_ += fixed;
+            return;
+        }
+        const auto left = node.args.empty() ? Binding::Atom : binding(*node.args[0]);
+        const auto right = node.args.size() < 2 ? Binding::Atom : binding(*node.args[1]);
+        switch (node.kind) {
+        case Kind::Number:
+        case Kind::Symbol:
+            out_ += node.text;
+            break;
+        case Kind::Negate:
+            out_ += "-";
+            child(*node.args[0], left < Binding::Power, false);
+            break;
+        case Kind::Add:
+        case Kind::Subtract:
+            child(*node.args[0], false, leading);
+            out_ += node.kind == Kind::Add ? " + " : " - ";
+            child(*node.args[1], right < Binding::Product, false);
+            break;
+        case Kind::Multiply:
+        case Kind::Divide:
+            child(*node.args[0], left == Binding::Sum || (left == Binding::Negative && !leading), leading);
+            out_ += node.kind == Kind::Multiply ? "*" : "/";
+            child(*node.args[1], right < Binding::Power, false);
+            break;
+        case Kind::Power:
+            child(*node.args[0], left != Binding::Atom, false);
+            out_ += "**";
+            child(*node.args[1], right != Binding::Atom, false);
+            break;
+        case Kind::Call:
+            out_ += node.text + "(";
+            for (std::size_t i = 0; i < node.args.size(); ++i) {
+                out_ += i == 0 ? "" : ", ";
+                child(*node.args[i], false, true);
+            }
+            out_ += ")";
+            break;
+        }
+    }
+};
+
 class Reducer
 {
 public:
-    explicit Reducer(StepTrace &trace) : trace_(trace) {}
+    Reducer(StepTrace &trace, Node &root) : trace_(trace), root_(root) {}
 
-    std::string reduce(const Node &node)
+    std::string reduce() { return reduce(root_); }
+
+private:
+    StepTrace &trace_;
+    Node &root_;
+
+    std::string reduce(Node &node)
+    {
+        return value_of(node);
+    }
+
+    void record(
+        Node &node,
+        const char *rule,
+        const std::string &before,
+        const std::string &after,
+        bool force = false
+    )
+    {
+        const auto size = trace_.size();
+        trace_.add(rule, before, after, force);
+        if (trace_.size() == size) {
+            return;
+        }
+        const ContextPrinter whole_before(root_, node, node.value);
+        const ContextPrinter whole_after(root_, node, after);
+        node.value = after;
+        trace_.set_context(size, {
+            {"before", whole_before.out()},
+            {"before_range", whole_before.range()},
+            {"after", whole_after.out()},
+            {"after_range", whole_after.range()},
+        });
+    }
+
+    std::string value_of(Node &node)
     {
         switch (node.kind) {
         case Kind::Number:
         case Kind::Symbol:
             return canonical(node.text);
         case Kind::Negate:
-            return step("negate", "-" + wrap(reduce(*node.args[0])));
+            return step(node, "negate", "-" + wrap(reduce(*node.args[0])));
         case Kind::Add: {
             const auto left = reduce(*node.args[0]);
             const auto right = reduce(*node.args[1]);
-            const auto sum = fractions(left, right, true);
+            const auto sum = fractions(node, left, right, true);
             if (!sum.empty()) {
                 return sum;
             }
             const auto before = trace_.size();
-            const auto result = step("add", left + " + " + factor(right, false));
+            const auto result = step(node, "add", left + " + " + factor(right, false));
             columns(left, right, true, before);
             return result;
         }
         case Kind::Subtract: {
             const auto left = reduce(*node.args[0]);
             const auto right = reduce(*node.args[1]);
-            const auto difference = fractions(left, right, false);
+            const auto difference = fractions(node, left, right, false);
             if (!difference.empty()) {
                 return difference;
             }
             const auto before = trace_.size();
-            const auto result = step("subtract", left + " - " + factor(right, false));
+            const auto result = step(node, "subtract", left + " - " + factor(right, false));
             columns(left, right, false, before);
             return result;
         }
         case Kind::Multiply: {
             const auto left = reduce(*node.args[0]);
             const auto right = reduce(*node.args[1]);
-            return step("multiply", factor(left, true) + "*" + factor(right, false));
+            const auto multiplier = binding_of(right) < Binding::Power ? "(" + right + ")" : right;
+            return step(node, "multiply", factor(left, true) + "*" + multiplier);
         }
         case Kind::Divide: {
             const auto left = reduce(*node.args[0]);
             const auto right = reduce(*node.args[1]);
-            return step("divide", factor(left, true) + "/" + wrap(right));
+            return step(node, "divide", factor(left, true) + "/" + wrap(right));
         }
         case Kind::Power: {
             const auto base = reduce(*node.args[0]);
             const auto exponent = reduce(*node.args[1]);
-            return step("power", wrap(base) + "**" + wrap(exponent));
+            return step(node, "power", wrap(base) + "**" + wrap(exponent));
         }
         case Kind::Call: {
             std::string call = node.text + "(";
@@ -312,7 +486,7 @@ public:
             }
             call += ")";
             if (node.text == "sqrt" && node.args.size() == 1) {
-                const auto extracted = extract_square_factor(call, last);
+                const auto extracted = extract_square_factor(node, call, last);
                 if (!extracted.empty()) {
                     return extracted;
                 }
@@ -321,19 +495,16 @@ public:
             int exponent = 0;
             if (node.text == "log" && node.args.size() == 1 && perfect_power(parse(last), base, exponent)) {
                 const auto after = canonical(call);
-                trace_.add("log_of_power", call, after, true);
+                record(node, "log_of_power", call, after, true);
                 return after;
             }
-            return step(node.text == "sqrt" ? "square_root" : "evaluate_function", call);
+            return step(node, node.text == "sqrt" ? "square_root" : "evaluate_function", call);
         }
         }
         throw std::runtime_error("unknown node");
     }
 
-private:
-    StepTrace &trace_;
-
-    std::string fractions(const std::string &left, const std::string &right, bool adding)
+    std::string fractions(Node &node, const std::string &left, const std::string &right, bool adding)
     {
         Expr left_numerator;
         Expr left_denominator;
@@ -355,16 +526,16 @@ private:
         const auto over_common = wrap(str(scaled_left)) + "/" + str(common) + sign
             + wrap(str(scaled_right)) + "/" + str(common);
         if (!SymEngine::eq(*left_denominator, *common) || !SymEngine::eq(*right_denominator, *common)) {
-            trace_.add("common_denominator", left + sign + factor(right, false), over_common, true);
+            record(node, "common_denominator", left + sign + factor(right, false), over_common, true);
         }
         const auto total = adding ? SymEngine::add(scaled_left, scaled_right)
                                   : SymEngine::sub(scaled_left, scaled_right);
         const bool negative = SymEngine::down_cast<const SymEngine::Integer &>(*total).is_negative();
         const auto combined = (negative ? "-" : "") + str(negative ? SymEngine::neg(total) : total)
             + "/" + str(common);
-        trace_.add(adding ? "add_numerators" : "subtract_numerators", over_common, combined, true);
+        record(node, adding ? "add_numerators" : "subtract_numerators", over_common, combined, true);
         const auto after = canonical(combined);
-        trace_.add("simplify_fraction", combined, after);
+        record(node, "simplify_fraction", combined, after);
         return after;
     }
 
@@ -407,7 +578,7 @@ private:
         trace_.set_data(trace_.size() - 1, {{"columns", std::move(result)}});
     }
 
-    std::string extract_square_factor(const std::string &call, const std::string &radicand)
+    std::string extract_square_factor(Node &node, const std::string &call, const std::string &radicand)
     {
         long long outside = 1;
         long long inside = 1;
@@ -416,17 +587,17 @@ private:
         }
         const auto factored = "sqrt(" + std::to_string(outside * outside) + "*"
             + std::to_string(inside) + ")";
-        trace_.add("factor_radicand", call, factored, true);
+        record(node, "factor_radicand", call, factored, true);
         const auto after = canonical(factored);
-        trace_.add("extract_square_factor", factored, after, true);
+        record(node, "extract_square_factor", factored, after, true);
         return after;
     }
 
-    std::string step(const char *rule, const std::string &before)
+    std::string step(Node &node, const char *rule, const std::string &before)
     {
         const auto after = canonical(before);
         if (!reordered(before, after)) {
-            trace_.add(rule, before, after);
+            record(node, rule, before, after);
         }
         return after;
     }
@@ -492,7 +663,7 @@ void trace_evaluation(
 )
 {
     const auto tree = Parser(tokenize(expression)).parse();
-    const auto reduced = Reducer(trace).reduce(*tree);
+    const auto reduced = Reducer(trace, *tree).reduce();
     trace.add("simplify", reduced, result);
     if (trace.empty()) {
         trace.add("identity", expression, result, true);

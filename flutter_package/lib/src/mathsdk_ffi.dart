@@ -670,6 +670,26 @@ final class MathSdk {
         ),
   );
 
+  /// [solveLinearSystem], plus a JSON trace of [method], `elimination` or
+  /// `substitution`. For two equations in two variables with rational
+  /// coefficients and a unique solution.
+  (String result, String stepsJson) solveLinearSystemMethodSteps({
+    required String equations,
+    required String variables,
+    required String method,
+  }) => _withSteps(
+    [equations, variables, method],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_solve_linear_system_method_steps(
+          args[0],
+          args[1],
+          args[2],
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
+  );
+
   /// [limit], plus a JSON trace of how the limit was evaluated.
   (String result, String stepsJson) limitSteps({
     required String expression,

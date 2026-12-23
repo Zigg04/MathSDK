@@ -109,6 +109,8 @@ final class MathStep {
     required this.rule,
     this.operand,
     this.data,
+    this.context,
+    this.parts = const [],
   });
 
   /// The expression as it stood before this step.
@@ -122,16 +124,51 @@ final class MathStep {
   final String rule;
 
   /// What a both-sides operation applied, such as `9` for
-  /// `divide_both_sides`; `null` for every other step.
+  /// `divide_both_sides`, or the equality a substitution in a system used,
+  /// such as `x = 2`; `null` for every other step.
   final String? operand;
 
   final MathStepData? data;
+
+  /// Where the step acted in the whole expression; `null` when [before] and
+  /// [after] are not part of a larger one.
+  final MathStepContext? context;
+
+  /// The positions in the trace of the earlier steps this rule combines, such
+  /// as the derivative of each term for `sum_rule`; empty for every other
+  /// step.
+  final List<int> parts;
 
   @override
   String toString() => 'MathStep($before -> $after, $rule)';
 }
 
+/// A range of a string, for `substring(start, end)`.
+typedef MathRange = ({int start, int end});
+
+/// The whole expression around a [MathStep], before and after it.
+///
+/// The ranges cover the part that changed, with its parentheses; the text
+/// outside them is the same in [before] and [after]. Each context starts with
+/// the text the previous one ended with, so the part can be written differently
+/// there than in [MathStep.before]: `(-3)*4` for `-3*4`.
+final class MathStepContext {
+  const MathStepContext({
+    required this.before,
+    required this.beforeRange,
+    required this.after,
+    required this.afterRange,
+  });
+
+  final String before;
+  final MathRange beforeRange;
+  final String after;
+  final MathRange afterRange;
+}
+
 enum MathSign { negative, zero, positive }
+
+enum MathSystemMethod { elimination, substitution }
 
 sealed class MathStepData {
   const MathStepData();
@@ -389,14 +426,21 @@ extension MathSdkTyped on MathSdk {
 
   /// [MathSdk.solveLinearSystemSteps], with the solution and the trace
   /// parsed.
+  ///
+  /// With a [method], the steps of [MathSdk.solveLinearSystemMethodSteps]
+  /// instead of Cramer's rule.
   (Map<String, String> solution, List<MathStep> steps) solveSystemWithSteps({
     required String equations,
     required String variables,
+    MathSystemMethod? method,
   }) {
-    final (result, stepsJson) = solveLinearSystemSteps(
-      equations: equations,
-      variables: variables,
-    );
+    final (result, stepsJson) = method == null
+        ? solveLinearSystemSteps(equations: equations, variables: variables)
+        : solveLinearSystemMethodSteps(
+            equations: equations,
+            variables: variables,
+            method: method.name,
+          );
     final decoded = _decode(result, 'solveLinearSystemSteps');
     if (decoded is! Map) {
       throw _parseError('solveLinearSystemSteps', 'a JSON object', result);
@@ -507,11 +551,36 @@ List<MathStep> _decodeSteps(String stepsJson, String call) {
             null => null,
           },
           data: _decodeStepData(step['data'], call, stepsJson),
+          context: _decodeStepContext(step['context'], call, stepsJson),
+          parts: switch (step['parts']) {
+            null => const [],
+            final List<Object?> parts when parts.every((part) => part is int) =>
+              List.unmodifiable(parts.cast<int>()),
+            _ => throw _parseError(call, 'step indexes', stepsJson),
+          },
         )
       else
         throw _parseError(call, 'objects in the array', stepsJson),
   ];
 }
+
+MathStepContext? _decodeStepContext(Object? context, String call, String raw) =>
+    switch (context) {
+      null => null,
+      {
+        'before': final String before,
+        'before_range': [final int beforeStart, final int beforeEnd],
+        'after': final String after,
+        'after_range': [final int afterStart, final int afterEnd],
+      } =>
+        MathStepContext(
+          before: before,
+          beforeRange: (start: beforeStart, end: beforeEnd),
+          after: after,
+          afterRange: (start: afterStart, end: afterEnd),
+        ),
+      _ => throw _parseError(call, 'a step context', raw),
+    };
 
 MathStepData? _decodeStepData(Object? data, String call, String raw) {
   MathSign sign(String name) =>

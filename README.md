@@ -95,6 +95,7 @@ opened through the platform's own dynamic-library APIs (e.g. Dart's
 | `math_sdk_matrix_op` | Determinant, inverse, transpose, addition, multiplication on dense matrices. |
 | `math_sdk_ode_solve_separable` | Closed-form solution of a separable first-order ODE. |
 | `math_sdk_prime_factors` | Prime factorization of an integer from 1 to 10¹². |
+| `math_sdk_solve_linear_system_method_steps` | The steps of a system of two equations in two variables by `elimination` or `substitution`, instead of Cramer's rule. |
 | `math_sdk_*_steps` | A step-by-step variant of each of these operations (`substitute`, `derivative`, `solve`, `solve_linear_system`, `solve_inequality`, `solve_trigonometric`, `limit`, `integral`, `series`, `matrix_op`, `ode_solve_separable`, `prime_factors`) that returns the same result plus a JSON array of `{before, after, rule}` steps. |
 | `math_sdk_equivalent` | Whether two expressions take the same value where both are defined, and the values where only one of them is defined. |
 | `math_sdk_free_string` | Releases a string returned by any of the above. |

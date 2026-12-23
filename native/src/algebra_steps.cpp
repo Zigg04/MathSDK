@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
+#include <tuple>
 
 #include <symengine/add.h>
 #include <symengine/complex.h>
@@ -948,6 +950,291 @@ void trace_linear_system(
             true
         );
     }
+}
+
+namespace
+{
+
+// `a*x + b*y = c`
+struct LinearEquation
+{
+    Expr a;
+    Expr b;
+    Expr c;
+
+    const Expr &of(int variable) const { return variable == 0 ? a : b; }
+};
+
+struct TwoByTwo
+{
+    const std::vector<std::string> &equations;
+    const SymEngine::vec_sym &symbols;
+    const SymEngine::vec_basic &solution;
+    StepTrace &trace;
+
+    std::string value_str(int variable) const
+    {
+        return symbols[variable]->get_name() + " = " + str(solution[variable]);
+    }
+
+    std::string linear_str(const LinearEquation &equation) const
+    {
+        const auto x_term = ordered(SymEngine::mul(equation.a, symbols[0]), symbols[0]);
+        const auto y_term = ordered(SymEngine::mul(equation.b, symbols[1]), symbols[1]);
+        std::string left;
+        if (is_zero(equation.b)) {
+            left = x_term;
+        } else if (is_zero(equation.a)) {
+            left = y_term;
+        } else {
+            left = x_term + (y_term[0] == '-' ? " - " + y_term.substr(1) : " + " + y_term);
+        }
+        return left + " = " + str(equation.c);
+    }
+
+    static bool is_zero(const Expr &value) { return eq(*value, *SymEngine::zero); }
+
+    LinearEquation times(const LinearEquation &equation, const Expr &factor) const
+    {
+        if (is_unit(factor)) {
+            return equation;
+        }
+        const LinearEquation result{
+            SymEngine::mul(equation.a, factor),
+            SymEngine::mul(equation.b, factor),
+            SymEngine::mul(equation.c, factor),
+        };
+        trace.operation("multiply_equation", linear_str(equation), linear_str(result), str(factor));
+        return result;
+    }
+
+    LinearEquation standard(int index) const
+    {
+        const auto sides = mathsdk::sides(equations[index]);
+        const auto zero_form = SymEngine::expand(SymEngine::sub(sides.first, sides.second));
+        LinearEquation result{
+            coefficient_of(zero_form, symbols[0], 1),
+            coefficient_of(zero_form, symbols[1], 1),
+            SymEngine::zero,
+        };
+        const auto left = SymEngine::add(
+            SymEngine::mul(result.a, symbols[0]),
+            SymEngine::mul(result.b, symbols[1])
+        );
+        result.c = SymEngine::expand(SymEngine::sub(left, zero_form));
+        if (!eq(*sides.first, *left) || !eq(*sides.second, *result.c)) {
+            trace.add("standard_form", typed_equations({equations[index]}), linear_str(result));
+        }
+        SymEngine::RCP<const SymEngine::Integer> common = SymEngine::one;
+        for (const auto &value : {result.a, result.b, result.c}) {
+            Expr numerator;
+            Expr denominator;
+            SymEngine::as_numer_denom(value, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+            common = SymEngine::lcm(*common, SymEngine::down_cast<const SymEngine::Integer &>(*denominator));
+        }
+        return times(result, common);
+    }
+
+    void solve(const Expr &lhs, const Expr &rhs, int variable) const
+    {
+        const auto roots = solve_linear(lhs, rhs, symbols[variable], trace);
+        if (!equivalent(roots.at(0), solution[variable])) {
+            throw std::runtime_error("the traced method disagrees with SymEngine");
+        }
+    }
+
+    void solve(const LinearEquation &equation, int variable) const
+    {
+        solve(SymEngine::mul(equation.of(variable), symbols[variable]), equation.c, variable);
+    }
+
+    // Puts the value already found for the other variable into `equation`.
+    void back_substitute(const LinearEquation &equation, int variable) const
+    {
+        const int known = 1 - variable;
+        if (is_zero(equation.of(known))) {
+            solve(equation, variable);
+            return;
+        }
+        const auto before = linear_str(equation);
+        const auto shown = replace_symbol(before, symbols[known]->get_name(), str(solution[known]));
+        trace.operation("substitute_value", before, shown, value_str(known));
+        const auto lhs = SymEngine::add(
+            SymEngine::mul(equation.of(known), solution[known]),
+            SymEngine::mul(equation.of(variable), symbols[variable])
+        );
+        trace.add("simplify", shown, equation_str(lhs, equation.c, symbols[variable]));
+        solve(lhs, equation.c, variable);
+    }
+
+    void verify() const
+    {
+        const SymEngine::map_basic_basic at{{symbols[0], solution[0]}, {symbols[1], solution[1]}};
+        for (const auto &equation : equations) {
+            auto shown = typed_equations({equation});
+            for (int i = 0; i < 2; ++i) {
+                shown = replace_symbol(shown, symbols[i]->get_name(), str(solution[i]));
+            }
+            const auto value = str(SymEngine::expand(SymEngine::subs(sides(equation).second, at)));
+            trace.add("verify_solution", shown, value + " = " + value, true);
+        }
+    }
+
+    void by_elimination() const
+    {
+        const LinearEquation first = standard(0);
+        const LinearEquation second = standard(1);
+        for (const int variable : {0, 1}) {
+            for (const auto *equation : {&first, &second}) {
+                if (is_zero(equation->of(1 - variable))) {
+                    solve(*equation, variable);
+                    back_substitute(equation == &first ? second : first, 1 - variable);
+                    return;
+                }
+            }
+        }
+
+        struct Plan
+        {
+            int eliminated = 0;
+            bool adds = false;
+            Expr first_factor;
+            Expr second_factor;
+            std::tuple<int, long long, bool> cost;
+        };
+        std::optional<Plan> best;
+        for (const int variable : {1, 0}) {
+            const auto p = SymEngine::abs(first.of(variable));
+            const auto q = SymEngine::abs(second.of(variable));
+            const auto common = SymEngine::lcm(
+                SymEngine::down_cast<const SymEngine::Integer &>(*p),
+                SymEngine::down_cast<const SymEngine::Integer &>(*q)
+            );
+            Plan plan;
+            plan.eliminated = variable;
+            plan.adds = is_negative_number(first.of(variable)) != is_negative_number(second.of(variable));
+            plan.first_factor = SymEngine::div(common, p);
+            plan.second_factor = SymEngine::div(common, q);
+            plan.cost = {
+                (is_unit(plan.first_factor) ? 0 : 1) + (is_unit(plan.second_factor) ? 0 : 1),
+                common->as_int(),
+                !plan.adds,
+            };
+            if (!best || plan.cost < best->cost) {
+                best = plan;
+            }
+        }
+
+        const auto top = times(first, best->first_factor);
+        const auto bottom = times(second, best->second_factor);
+        const auto combine = [&](const Expr &a, const Expr &b) {
+            return best->adds ? SymEngine::add(a, b) : SymEngine::sub(a, b);
+        };
+        const LinearEquation combined{
+            combine(top.a, bottom.a),
+            combine(top.b, bottom.b),
+            combine(top.c, bottom.c),
+        };
+        trace.add(
+            best->adds ? "add_equations" : "subtract_equations",
+            linear_str(top) + ", " + linear_str(bottom),
+            linear_str(combined),
+            true
+        );
+        const int kept = 1 - best->eliminated;
+        solve(combined, kept);
+        const auto size = [&](const LinearEquation &equation) {
+            return SymEngine::down_cast<const SymEngine::Integer &>(
+                *SymEngine::abs(equation.of(best->eliminated))
+            ).as_int();
+        };
+        back_substitute(size(second) < size(first) ? second : first, best->eliminated);
+    }
+
+    // The unknown that takes the least work to isolate: one alone on a side,
+    // then one with coefficient 1, -1, and any other.
+    std::pair<int, int> easiest() const
+    {
+        std::pair<int, int> best{0, 0};
+        int lowest = 5;
+        for (int index = 0; index < 2; ++index) {
+            const auto sides = mathsdk::sides(equations[index]);
+            const auto zero_form = SymEngine::expand(SymEngine::sub(sides.first, sides.second));
+            for (int variable = 0; variable < 2; ++variable) {
+                const auto &x = symbols[variable];
+                const auto coefficient = coefficient_of(zero_form, x, 1);
+                if (is_zero(coefficient)) {
+                    continue;
+                }
+                const bool alone = (eq(*sides.first, *x) && !SymEngine::has_symbol(*sides.second, *x))
+                    || (eq(*sides.second, *x) && !SymEngine::has_symbol(*sides.first, *x));
+                const int cost = alone ? 0
+                    : is_zero(coefficient_of(zero_form, symbols[1 - variable], 1)) ? 1
+                    : is_unit(coefficient) ? 2
+                    : eq(*coefficient, *SymEngine::minus_one) ? 3
+                    : 4;
+                if (cost < lowest) {
+                    lowest = cost;
+                    best = {index, variable};
+                }
+            }
+        }
+        return best;
+    }
+
+    void by_substitution() const
+    {
+        const auto [index, isolated] = easiest();
+        const int other = 1 - isolated;
+        const auto &x = symbols[isolated];
+        const auto &y = symbols[other];
+        const auto source = sides(equations[index]);
+        const auto value = solve_linear(
+            SymEngine::expand(source.first), SymEngine::expand(source.second), x, trace
+        ).at(0);
+        const auto formula = x->get_name() + " = " + str(value);
+
+        const auto target = sides(equations[1 - index]);
+        const SymEngine::map_basic_basic at{{x, value}};
+        const auto lhs = SymEngine::expand(SymEngine::subs(target.first, at));
+        const auto rhs = SymEngine::expand(SymEngine::subs(target.second, at));
+        const auto before = typed_equations({equations[1 - index]});
+        auto shown = before;
+        if (SymEngine::has_symbol(*target.first, *x) || SymEngine::has_symbol(*target.second, *x)) {
+            shown = replace_symbol(before, x->get_name(), str(value));
+            trace.operation("substitute_expression", before, shown, formula);
+        }
+        trace.add("expand", shown, equation_str(lhs, rhs, y));
+        solve(lhs, rhs, other);
+
+        if (SymEngine::has_symbol(*value, *y)) {
+            const auto placed = replace_symbol(formula, y->get_name(), str(solution[other]));
+            trace.operation("substitute_value", formula, placed, value_str(other));
+            trace.add("simplify", placed, value_str(isolated));
+        }
+        if (!equivalent(SymEngine::subs(value, {{y, solution[other]}}), solution[isolated])) {
+            throw std::runtime_error("the traced method disagrees with SymEngine");
+        }
+    }
+};
+
+} // namespace
+
+void trace_system_method(
+    const std::vector<std::string> &equations,
+    const SymEngine::vec_sym &symbols,
+    const SymEngine::vec_basic &solution,
+    bool substitution,
+    StepTrace &trace
+)
+{
+    const TwoByTwo system{equations, symbols, solution, trace};
+    if (substitution) {
+        system.by_substitution();
+    } else {
+        system.by_elimination();
+    }
+    system.verify();
 }
 
 void trace_row_reduction(

@@ -541,6 +541,14 @@ MathSdkStatus compute_solve(
         const auto symbol = SymEngine::rcp_static_cast<const SymEngine::Symbol>(parsed_var);
 
         const auto zero_form = parse_zero_form(equation);
+        const auto simplified = SymEngine::expand(zero_form);
+        if (!SymEngine::has_symbol(*simplified, *symbol) && !SymEngine::free_symbols(*simplified).empty()) {
+            return write_error(
+                MATHSDK_STATUS_NOT_IMPLEMENTED,
+                "the equation does not contain the variable; solve it for one that it does",
+                out_error
+            );
+        }
         // SymEngine turns non-polynomial terms such as sqrt(x) into constant
         // coefficients, so it reports sqrt(x) = 3 as having no solution.
         SymEngine::RCP<const SymEngine::Basic> numerator, denominator;
@@ -701,7 +709,8 @@ MathSdkStatus compute_solve_linear_system(
     const char *variables,
     char **out_result,
     char **out_error,
-    StepTrace *trace
+    StepTrace *trace,
+    const char *method = nullptr
 ) noexcept
 {
     if (out_result == nullptr || out_error == nullptr) {
@@ -715,6 +724,15 @@ MathSdkStatus compute_solve_linear_system(
         return write_error(
             MATHSDK_STATUS_INVALID_ARGUMENT,
             "equations and variables are required",
+            out_error
+        );
+    }
+
+    const bool substitution = method != nullptr && std::string(method) == "substitution";
+    if (method != nullptr && !substitution && std::string(method) != "elimination") {
+        return write_error(
+            MATHSDK_STATUS_INVALID_ARGUMENT,
+            "method must be \"elimination\" or \"substitution\"",
             out_error
         );
     }
@@ -749,8 +767,17 @@ MathSdkStatus compute_solve_linear_system(
         }
 
         const auto matrix_form = SymEngine::linear_eqns_to_matrix(system, symbols);
+        if (method != nullptr
+            && (system.size() != 2 || symbols.size() != 2 || !rational_entries(matrix_form.first)
+                || !rational_entries(matrix_form.second))) {
+            return write_error(
+                MATHSDK_STATUS_NOT_IMPLEMENTED,
+                "elimination and substitution are only traced for two equations in two variables with rational coefficients",
+                out_error
+            );
+        }
         if (!matrix_form.first.is_square() || mathsdk::equivalent(matrix_form.first.det(), SymEngine::zero)) {
-            return solve_by_row_reduction(
+            const auto status = solve_by_row_reduction(
                 equations,
                 matrix_form.first,
                 matrix_form.second,
@@ -758,6 +785,16 @@ MathSdkStatus compute_solve_linear_system(
                 out_result,
                 out_error,
                 trace
+            );
+            if (method == nullptr || status != MATHSDK_STATUS_OK) {
+                return status;
+            }
+            std::free(*out_result);
+            *out_result = nullptr;
+            return write_error(
+                MATHSDK_STATUS_NOT_IMPLEMENTED,
+                "elimination and substitution are only traced for a system with a unique solution",
+                out_error
             );
         }
 
@@ -773,6 +810,10 @@ MathSdkStatus compute_solve_linear_system(
             summary += (i == 0 ? "" : ", ") + symbols[i]->get_name() + " = " + mathsdk::str(solution[i]);
         }
         explain(trace, "solve_system", std::string(equations), summary, [&](StepTrace &steps) {
+            if (method != nullptr) {
+                mathsdk::trace_system_method(split(equations, ';'), symbols, solution, substitution, steps);
+                return;
+            }
             mathsdk::trace_linear_system(split(equations, ';'), system, symbols, solution, steps);
         });
         return write_result(boost::json::serialize(result_obj), out_result, out_error);
@@ -787,12 +828,16 @@ MathSdkStatus compute_solve_linear_system(
 
 SymEngine::map_basic_basic sample_parameters(
     const SymEngine::RCP<const SymEngine::Basic> &f,
-    const SymEngine::RCP<const SymEngine::Symbol> &x
+    const SymEngine::RCP<const SymEngine::Symbol> &x,
+    const SymEngine::RCP<const SymEngine::Basic> &target = SymEngine::zero
 )
 {
     SymEngine::map_basic_basic parameters;
     double sample = 0.6180339887;
-    for (const auto &symbol : SymEngine::free_symbols(*f)) {
+    auto symbols = SymEngine::free_symbols(*f);
+    const auto target_symbols = SymEngine::free_symbols(*target);
+    symbols.insert(target_symbols.begin(), target_symbols.end());
+    for (const auto &symbol : symbols) {
         if (!SymEngine::eq(*symbol, *x)) {
             parameters[symbol] = SymEngine::real_double(sample);
             sample += 0.7071067812;
@@ -812,7 +857,7 @@ bool limit_confirmed_numerically(
     const SymEngine::RCP<const SymEngine::Basic> &limit
 )
 {
-    const auto parameters = sample_parameters(f, x);
+    const auto parameters = sample_parameters(f, x, target);
     const auto value_at = [&](const SymEngine::RCP<const SymEngine::Basic> &expr, double point) {
         auto values = parameters;
         values[x] = SymEngine::real_double(point);
@@ -914,6 +959,13 @@ MathSdkStatus compute_limit(
         }
         const auto symbol = SymEngine::rcp_static_cast<const SymEngine::Symbol>(parsed_var);
         const auto target_value = mathsdk::parse(target);
+        if (SymEngine::has_symbol(*target_value, *symbol)) {
+            return write_error(
+                MATHSDK_STATUS_INVALID_ARGUMENT,
+                "target cannot contain the variable of the limit",
+                out_error
+            );
+        }
 
         static const auto h = SymEngine::symbol("__mathsdk_limit_h");
         auto approach = SymEngine::add(target_value, h);
@@ -931,12 +983,6 @@ MathSdkStatus compute_limit(
             approach = SymEngine::div(infinity.is_positive() ? SymEngine::one : SymEngine::minus_one, h);
             direction = 1;
         }
-        const SymEngine::map_basic_basic shift{{symbol, approach}};
-        const auto shifted = SymEngine::subs(parsed_expr, shift);
-
-        constexpr unsigned prec = 12;
-        const auto series = SymEngine::UnivariateSeries::series(shifted, h->get_name(), prec);
-
         const auto explained = [&](const SymEngine::RCP<const SymEngine::Basic> &value) {
             if (!limit_confirmed_numerically(parsed_expr, symbol, target_value, direction, value)) {
                 return write_error(
@@ -958,6 +1004,21 @@ MathSdkStatus compute_limit(
             );
             return write_result(result, out_result, out_error);
         };
+
+        // The series at a symbolic point keeps terms such as 1 + a - (a + 1).
+        if (!SymEngine::is_a_sub<SymEngine::Infty>(*target_value) && !SymEngine::free_symbols(*target_value).empty()) {
+            const SymEngine::map_basic_basic at_target{{symbol, target_value}};
+            const auto direct = SymEngine::subs(parsed_expr, at_target);
+            if (mathsdk::is_finite_value(direct)) {
+                return explained(direct);
+            }
+        }
+
+        const SymEngine::map_basic_basic shift{{symbol, approach}};
+        const auto shifted = SymEngine::subs(parsed_expr, shift);
+
+        constexpr unsigned prec = 12;
+        const auto series = SymEngine::UnivariateSeries::series(shifted, h->get_name(), prec);
 
         int min_order = 0;
         for (const auto &term : series->as_dict()) {
@@ -2555,6 +2616,9 @@ MathSdkStatus math_sdk_evaluate_numeric(
         if (std::isnan(value)) {
             return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, "Expression has no real value", out_error);
         }
+        if (std::isinf(value)) {
+            return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, "Expression is too large for a double", out_error);
+        }
         *out_result = value;
         return MATHSDK_STATUS_OK;
     } catch (SymEngine::SymEngineException &error) {
@@ -2634,6 +2698,22 @@ MathSdkStatus math_sdk_solve_linear_system_steps(
 {
     return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
         return compute_solve_linear_system(equations, variables, out_result, out_error, trace);
+    });
+}
+
+MathSdkStatus math_sdk_solve_linear_system_method_steps(
+    const char *equations,
+    const char *variables,
+    const char *method,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_solve_linear_system(
+            equations, variables, out_result, out_error, trace, method == nullptr ? "" : method
+        );
     });
 }
 

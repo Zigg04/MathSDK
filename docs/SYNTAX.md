@@ -109,7 +109,8 @@ Every `*_steps` function writes a JSON array of steps:
 `subtract_both_sides`, `add_both_sides`, `multiply_both_sides` and
 `divide_both_sides`. Some steps carry `data` with values to lay out:
 `sign_table` lists each interval with its `test` value and `sign`, and
-`general_solution` gives the `reference_angle`. `before` and `after` are display strings: an
+`general_solution` gives the `reference_angle`. A rule that combines earlier
+steps, such as `sum_rule`, lists their zero-based indexes in `parts`. `before` and `after` are display strings: an
 expression, or one of these forms.
 
 | Form | Example | Used by |
@@ -127,6 +128,24 @@ expression, or one of these forms.
 | Indeterminate form | `0/0` | `indeterminate_form`. |
 | Series remainder | `1/2 + (1/6)*h + O(h**2)` | `series_expansion`. |
 | Matrix | `Matrix([[1, 2], [3, 4]])`, `det(M)`, `adj(M)`, `transpose(M)` | Matrix and system steps. |
+
+The arithmetic steps of `evaluate` and `substitute` show only the part they
+work out, and carry the whole expression in `context`:
+
+```json
+{"before": "3 + 4", "after": "7", "rule": "add",
+ "context": {"before": "2*(3 + 4) - 5", "before_range": [2, 9],
+             "after": "2*7 - 5", "after_range": [2, 3]}}
+```
+
+A range is `[start, end)` and includes the parentheses of the part, so the text
+outside it is the same before and after. The whole expression is printed from
+the parsed input, without its spacing or redundant parentheses.
+
+Each `context` starts with the exact text the previous one ended with, so the
+steps read as one expression that evolves. The part can therefore be written
+differently there than in the step's own `before`, which is canonical:
+`5 + (-3)*4` in the context of `-3*4`, or `2*sqrt(3) + 1` for `1 + 2*sqrt(3)`.
 
 A display string shows the work as a student writes it, so it is not always
 canonical (`2*x + 3 - 3 = 11 - 3`, `sqrt(36*2)`, `(-5)**2 - 4*1*6`) and not

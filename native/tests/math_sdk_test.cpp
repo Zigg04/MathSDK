@@ -913,6 +913,9 @@ int main()
     expect_numeric_error("1/0", MATHSDK_STATUS_DIVISION_BY_ZERO);
     expect_numeric_error("x + 1", MATHSDK_STATUS_NOT_IMPLEMENTED);
     expect_numeric_error("asin(2)", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_numeric_error("2**100000", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_numeric_error("-exp(1000)", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_numeric("2**100000/2**99999", 2.0);
     expect_numeric_error("acos(3)", MATHSDK_STATUS_NOT_IMPLEMENTED);
 
     {
@@ -942,6 +945,8 @@ int main()
     expect_solve_contains("x^2 + 1 = 0", "x", {"I"});
     expect_solve_error("x^2", "2", MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_solve_error("", "x", MATHSDK_STATUS_INVALID_ARGUMENT);
+    expect_solve_error("y^2 = 9", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_solve_error("x + y = x + 2", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
     expect_solve_error("sin(x) = 0", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
     expect_solve_contains("1/x = 2", "x", {"1/2"});
     expect_solve_contains("(x + 1)*(x - 2) = 0", "x", {"-1", "2"});
@@ -1157,6 +1162,12 @@ int main()
     expect_limit("1/x**8 + 1", "x", "0", 0, "oo");
     expect_limit("-1/x**7", "x", "0", 1, "-oo");
     expect_limit_error("x", "2", "0", 0, MATHSDK_STATUS_INVALID_ARGUMENT);
+    expect_limit_error("x**2", "x", "x + 1", 0, MATHSDK_STATUS_INVALID_ARGUMENT);
+    expect_limit("sin(x)/x", "x", "a", 0, "sin(a)/a");
+    expect_limit("x**2", "x", "a", 0, "a**2");
+    expect_limit("sin(x)/x", "x", "a + 1", 0, "sin(a + 1)/(a + 1)");
+    expect_limit("log(x)", "x", "a*b", 0, "log(a*b)");
+    expect_limit("(x**2 - a**2)/(x - a)", "x", "a", 0, "2*a");
     expect_limit_error("", "x", "0", 0, MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_limit_error("x", "x", "0", 2, MATHSDK_STATUS_INVALID_ARGUMENT);
 
@@ -1426,6 +1437,49 @@ int main()
         math_sdk_free_string(steps);
         math_sdk_free_string(error);
     }
+    expect_trace("system by elimination", [](char **r, char **s, char **e) {
+        return math_sdk_solve_linear_system_method_steps("3*x + 2*y = 12; 5*x - 3*y = 1", "x,y", "elimination", r, s, e);
+    }, "{\"x\":\"2\",\"y\":\"3\"}", {
+        "multiply_equation",
+        "multiply_equation",
+        "add_equations",
+        "divide_both_sides",
+        "simplify",
+        "substitute_value",
+        "simplify",
+        "subtract_both_sides",
+        "simplify",
+        "divide_both_sides",
+        "simplify",
+        "verify_solution",
+        "verify_solution",
+    });
+    expect_trace("system by substitution", [](char **r, char **s, char **e) {
+        return math_sdk_solve_linear_system_method_steps("y = 2*x + 1; 3*x + y = 11", "x,y", "substitution", r, s, e);
+    }, "{\"x\":\"2\",\"y\":\"5\"}", {
+        "substitute_expression",
+        "expand",
+        "subtract_both_sides",
+        "simplify",
+        "divide_both_sides",
+        "simplify",
+        "substitute_value",
+        "simplify",
+        "verify_solution",
+        "verify_solution",
+    });
+    expect_trace_error("inconsistent system by elimination", [](char **r, char **s, char **e) {
+        return math_sdk_solve_linear_system_method_steps("x + y = 1; x + y = 2", "x,y", "elimination", r, s, e);
+    }, MATHSDK_STATUS_DOMAIN_ERROR);
+    expect_trace_error("dependent system by elimination", [](char **r, char **s, char **e) {
+        return math_sdk_solve_linear_system_method_steps("x + y = 1; 2*x + 2*y = 2", "x,y", "elimination", r, s, e);
+    }, MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_trace_error("three equations by substitution", [](char **r, char **s, char **e) {
+        return math_sdk_solve_linear_system_method_steps("x + y = 3; x - y = 1; 2*x + y = 5", "x,y", "substitution", r, s, e);
+    }, MATHSDK_STATUS_NOT_IMPLEMENTED);
+    expect_trace_error("unknown system method", [](char **r, char **s, char **e) {
+        return math_sdk_solve_linear_system_method_steps("x + y = 3; x - y = 1", "x,y", "cramer", r, s, e);
+    }, MATHSDK_STATUS_INVALID_ARGUMENT);
     expect_trace_error("inconsistent linear system", [](char **r, char **s, char **e) {
         return math_sdk_solve_linear_system_steps("x + y = 1; x + y = 2", "x,y", r, s, e);
     }, MATHSDK_STATUS_DOMAIN_ERROR);
@@ -1618,6 +1672,9 @@ int main()
         math_sdk_free_string(steps);
         math_sdk_free_string(error);
     }
+    expect_trace("limit at a symbolic point", [](char **r, char **s, char **e) {
+        return math_sdk_limit_steps("sin(x)/x", "x", "a", 0, r, s, e);
+    }, "sin(a)/a", {"direct_substitution"});
     expect_trace("limit with a double root", [](char **r, char **s, char **e) {
         return math_sdk_limit_steps("(x^2 - 2*x + 1)/(x^2 - 1)", "x", "1", 0, r, s, e);
     }, "0", {"indeterminate_form", "factor", "cancel_common_factor", "direct_substitution"});
@@ -1969,6 +2026,18 @@ int main()
         contains("integration by parts parts", [](char **r, char **s, char **e) {
             return math_sdk_integral_steps("x*exp(x)", "x", nullptr, nullptr, r, s, e);
         }, "\"rule\":\"integration_by_parts\",\"parts\":[0,1]}");
+        contains("a step inside parentheses names its place", [](char **r, char **s, char **e) {
+            return math_sdk_evaluate_steps("2*(3 + 4) - 5", r, s, e);
+        }, "\"context\":{\"before\":\"2*(3 + 4) - 5\",\"before_range\":[2,9],\"after\":\"2*7 - 5\",\"after_range\":[2,3]}");
+        contains("the second of two equal terms has its own place", [](char **r, char **s, char **e) {
+            return math_sdk_evaluate_steps("(2 + 3)*(2 + 3)", r, s, e);
+        }, "\"context\":{\"before\":\"5*(2 + 3)\",\"before_range\":[2,9],\"after\":\"5*5\",\"after_range\":[2,3]}");
+        contains("a negative value keeps the parentheses around it", [](char **r, char **s, char **e) {
+            return math_sdk_evaluate_steps("5 + (1 - 4)*4", r, s, e);
+        }, "\"context\":{\"before\":\"5 + (1 - 4)*4\",\"before_range\":[4,11],\"after\":\"5 + (-3)*4\",\"after_range\":[4,8]}");
+        contains("a fraction keeps its parentheses in the next step", [](char **r, char **s, char **e) {
+            return math_sdk_evaluate_steps("2*(6/4)", r, s, e);
+        }, "{\"before\":\"2*(3/2)\",\"after\":\"3\"");
         contains("quadratic coefficients data", [](char **r, char **s, char **e) {
             return math_sdk_solve_steps("x^2 - 5*x + 6 = 0", "x", r, s, e);
         }, "\"rule\":\"identify_coefficients\",\"data\":{\"a\":\"1\",\"b\":\"-5\",\"c\":\"6\"}}");

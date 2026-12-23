@@ -63,9 +63,21 @@ MATHSDK_API MathSdkStatus math_sdk_evaluate(
  * reached, in order. Free it with `math_sdk_free_string`. A step that applies
  * an operation to both sides of an equation (`subtract_both_sides`,
  * `add_both_sides`, `multiply_both_sides`, `divide_both_sides`) also carries
- * an `operand` naming what was applied, such as `"9"`. Some steps also carry
+ * an `operand` naming what was applied, such as `"9"`, and the substitutions
+ * in a system the equality used, such as `"x = 2"`. Some steps also carry
  * `data`, an object with values a client may lay out itself, such as the
  * coefficients of `identify_coefficients` or the sign table of `sign_table`.
+ * A rule that combines earlier steps, such as `sum_rule` in a derivative,
+ * carries `parts`, their zero-based indexes in the array.
+ *
+ * The arithmetic steps of `math_sdk_evaluate_steps` and
+ * `math_sdk_substitute_steps` work on one part of the expression, which is
+ * all their `before` and `after` show. They also carry `context`: the whole
+ * expression `before` and `after` the step, and in `before_range` and
+ * `after_range` the `[start, end)` byte offsets of the part that changed,
+ * with its parentheses. The text outside the two ranges is the same, and
+ * each context starts with the text the previous one ended with, so the part
+ * can be written differently there than in the step: `(-3)*4` for `-3*4`.
  *
  * `rule` is a stable snake_case identifier such as `power_rule`,
  * `quotient_rule`, `discriminant` or `cofactor_expansion`. `before` and
@@ -172,6 +184,22 @@ MATHSDK_API MathSdkStatus math_sdk_solve_linear_system(
 MATHSDK_API MathSdkStatus math_sdk_solve_linear_system_steps(
     const char *equations,
     const char *variables,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) MATHSDK_NOEXCEPT;
+
+/*
+ * `math_sdk_solve_linear_system` with the steps of a chosen `method`,
+ * `"elimination"` or `"substitution"`, where
+ * `math_sdk_solve_linear_system_steps` uses Cramer's rule. For two equations
+ * in two variables with rational coefficients and a unique solution; any
+ * other solvable system is MATHSDK_STATUS_NOT_IMPLEMENTED.
+ */
+MATHSDK_API MathSdkStatus math_sdk_solve_linear_system_method_steps(
+    const char *equations,
+    const char *variables,
+    const char *method,
     char **out_result,
     char **out_steps,
     char **out_error

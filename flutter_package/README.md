@@ -121,12 +121,19 @@ Every operation has a step-by-step variant: `evaluateWithSteps`,
 and `primeFactorizationWithSteps`.
 Each returns exactly what the plain call returns, plus the `MathStep`s that
 led there. The raw `*Steps` methods return the trace as JSON.
+`solveSystemWithSteps` uses Cramer's rule, or the `method` it is given:
+`MathSystemMethod.elimination` or `MathSystemMethod.substitution`.
 
 Some steps carry values to lay out yourself in `MathStep.data`, a sealed
 `MathStepData`: `MathCoefficients` and `MathDiscriminant` in a quadratic,
 `MathColumnAddition` and `MathColumnSubtraction` for column arithmetic,
 `MathFreeVariables` in a system, `MathSignTable` in an inequality and
 `MathReferenceAngle` in a trigonometric equation. It is `null` on the rest.
+
+`MathStep.context` places a step of `evaluateWithSteps` or
+`substituteWithSteps` in the whole expression, with the range that changed,
+and `MathStep.parts` lists the earlier steps a derivative or integral rule
+combines.
 
 ```dart
 final (_, steps) = sdk.solveInequalityIntervalsWithSteps(

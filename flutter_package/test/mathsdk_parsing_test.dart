@@ -200,6 +200,184 @@ void main() {
       );
     });
 
+    test('arithmetic steps say where they act in the whole expression', () {
+      final (_, steps) = sdk.evaluateWithSteps('(2+3)*(2+3)');
+      expect(
+        [
+          for (final MathStep(:context!) in steps)
+            (
+              context.before,
+              context.beforeRange,
+              context.after,
+              context.afterRange,
+            ),
+        ],
+        [
+          (
+            '(2 + 3)*(2 + 3)',
+            (start: 0, end: 7),
+            '5*(2 + 3)',
+            (start: 0, end: 1),
+          ),
+          ('5*(2 + 3)', (start: 2, end: 9), '5*5', (start: 2, end: 3)),
+          ('5*5', (start: 0, end: 3), '25', (start: 0, end: 2)),
+        ],
+      );
+    });
+
+    test('only the range of a step changes, and the value is kept', () {
+      for (final expression in [
+        '2*(3 + 4) - 5',
+        '5 - (3 - 8)',
+        '5 + (1 - 4)*4',
+        '-(2 - 5)*3',
+        '7 - -(2 - 5)*3',
+        '-2**2 + (1 - 3)**2',
+        '2**(3 - 5)',
+        '2*(6/4)',
+        '12/(2*3)/(4/2)',
+        '8/(4*(1 - 3))',
+        '1/2 + 1/3*(4 - 1)',
+        '2 - (2/3 - 5/6)',
+        '3*(sqrt(72) - 1)',
+        'sqrt(3*(5 - 2)) + 4',
+        '2*log(8) - (1 - 4)',
+        '(1 - 4)**(1 + 1)*2',
+        'x*(2 + 3) - (1 - 4)*x**2',
+        '(x + 1)*(2 - 5)/(3 + x)',
+        '3 + 2*x + 4*x',
+      ]) {
+        final (_, steps) = sdk.evaluateWithSteps(expression);
+        final placed = [
+          for (final step in steps)
+            if (step.context case final context?) (step, context),
+        ];
+        expect(placed, isNotEmpty, reason: expression);
+        for (final (step, context) in placed) {
+          final MathStepContext(:before, :beforeRange, :after, :afterRange) =
+              context;
+          final reason = '$expression: $before -> $after';
+          String outside(String text, MathRange range) =>
+              text.replaceRange(range.start, range.end, '_');
+          expect(
+            outside(before, beforeRange),
+            outside(after, afterRange),
+            reason: reason,
+          );
+          expect(
+            sdk
+                .equivalence(
+                  expressionA: before.substring(
+                    beforeRange.start,
+                    beforeRange.end,
+                  ),
+                  expressionB: step.before,
+                  variable: 'x',
+                )
+                .equivalent,
+            isTrue,
+            reason: reason,
+          );
+          expect(
+            after.substring(afterRange.start, afterRange.end),
+            anyOf(step.after, '(${step.after})'),
+            reason: reason,
+          );
+          for (final whole in [before, after]) {
+            expect(
+              sdk
+                  .equivalence(
+                    expressionA: whole,
+                    expressionB: expression,
+                    variable: 'x',
+                  )
+                  .equivalent,
+              isTrue,
+              reason: reason,
+            );
+          }
+        }
+      }
+    });
+
+    test('each step starts where the previous one ended', () {
+      for (final expression in [
+        '2*(6/4)',
+        '2*(1/2 + 1/3)',
+        '2*(3 + 4) - 5',
+        '5 + (1 - 4)*4',
+        '7 - -(2 - 5)*3',
+        '-2**2 + (1 - 3)**2',
+        '12/(2*3)/(4/2)',
+        '8/(4*(1 - 3))',
+        '1/2 + 1/3*(4 - 1)',
+        '3*(sqrt(72) - 1)',
+        '(1/2)**(1 + 1)*(2/3)',
+        '-4 + 1/(1 - 3)',
+        'sqrt(12) + 1 + 4',
+      ]) {
+        final (_, steps) = sdk.evaluateWithSteps(expression);
+        final contexts = [for (final step in steps) ?step.context];
+        for (var i = 1; i < contexts.length; i++) {
+          expect(
+            contexts[i].before,
+            contexts[i - 1].after,
+            reason: '$expression, step ${i + 1}',
+          );
+        }
+      }
+    });
+
+    test('a system shows the steps of the method asked for', () {
+      List<MathStep> steps(MathSystemMethod method) {
+        final (solution, steps) = sdk.solveSystemWithSteps(
+          equations: '2*x + y = 5; x - y = 1',
+          variables: 'x,y',
+          method: method,
+        );
+        expect(solution, {'x': '2', 'y': '1'});
+        return steps;
+      }
+
+      final added = steps(MathSystemMethod.elimination).first;
+      expect(added.rule, 'add_equations');
+      expect(added.before, '2*x + y = 5, x - y = 1');
+      expect(added.after, '3*x = 6');
+
+      final substituted = steps(
+        MathSystemMethod.substitution,
+      ).firstWhere((step) => step.rule == 'substitute_expression');
+      expect(substituted.operand, 'y = -2*x + 5');
+      expect(substituted.after, 'x - (-2*x + 5) = 1');
+    });
+
+    test('steps that already show the whole line have no context', () {
+      final (_, equation) = sdk.solveRootsWithSteps(
+        equation: '2*x + 3 = 11',
+        variable: 'x',
+      );
+      expect(equation.map((step) => step.context), everyElement(isNull));
+
+      final (_, substitution) = sdk.substituteWithSteps(
+        expression: 'x^2 + x',
+        variable: 'x',
+        value: '3',
+      );
+      expect(substitution.first.rule, 'substitute');
+      expect(substitution.first.context, isNull);
+      expect(substitution[1].context?.after, '9 + 3');
+    });
+
+    test('a rule lists the steps it combines', () {
+      final (_, steps) = sdk.derivativeWithSteps(
+        expression: 'x^3 - 3*x',
+        variable: 'x',
+      );
+      expect(steps.last.rule, 'sum_rule');
+      expect(steps.last.parts, [0, 1]);
+      expect(steps.first.parts, isEmpty);
+    });
+
     test('primeFactorization returns each prime with its exponent', () {
       expect(sdk.primeFactorization('360'), [
         (prime: 2, exponent: 3),

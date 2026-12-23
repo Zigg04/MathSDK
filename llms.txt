@@ -38,6 +38,7 @@ releases — see CHANGELOG.md.
 - `math_sdk_matrix_op` — determinant, inverse, transpose, addition, multiplication on dense matrices.
 - `math_sdk_ode_solve_separable` — closed-form solution of a separable first-order ODE.
 - `math_sdk_prime_factors` — prime factorization of an integer from 1 to 10**12, as `[{"prime":"2","exponent":3}, ...]`.
+- `math_sdk_solve_linear_system_method_steps` — steps of a 2x2 system with rational coefficients and a unique solution by `method` `"elimination"` or `"substitution"`; other solvable systems are `NOT_IMPLEMENTED`.
 - `math_sdk_*_steps` — step-by-step variant of each of these operations (`substitute`, `derivative`, `solve`, `solve_linear_system`, `solve_inequality`, `solve_trigonometric`, `limit`, `integral`, `series`, `matrix_op`, `ode_solve_separable`, `prime_factors`): same result and status, plus a JSON array of `{before, after, rule}` steps in `out_steps`.
 - `math_sdk_equivalent` — whether two expressions agree where both are defined, plus the values where only one is defined; undecidable comparisons are `NOT_IMPLEMENTED`.
 - `math_sdk_free_string` — releases any string this API returned.

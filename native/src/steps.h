@@ -48,6 +48,7 @@ public:
     );
     void set_parts(std::size_t step, std::vector<std::size_t> parts);
     void set_data(std::size_t step, boost::json::object data);
+    void set_context(std::size_t step, boost::json::object context);
     void append(const StepTrace &other);
     void clear();
     bool empty() const;
@@ -62,6 +63,7 @@ private:
         std::string operand;
         std::vector<std::size_t> parts;
         boost::json::object data;
+        boost::json::object context;
     };
     std::vector<Step> steps_;
 };
@@ -77,6 +79,7 @@ bool perfect_power(const Expr &value, long long &base, int &exponent);
 std::string canonical(const std::string &expression);
 bool same_text(const std::string &a, const std::string &b);
 bool equivalent(const Expr &a, const Expr &b);
+bool is_finite_value(const Expr &value);
 bool is_atom(const std::string &text);
 std::string wrap(const std::string &text);
 std::string replace_symbol(
@@ -204,6 +207,14 @@ void trace_linear_system(
     const SymEngine::vec_basic &system,
     const SymEngine::vec_sym &symbols,
     const SymEngine::vec_basic &solution,
+    StepTrace &trace
+);
+
+void trace_system_method(
+    const std::vector<std::string> &equations,
+    const SymEngine::vec_sym &symbols,
+    const SymEngine::vec_basic &solution,
+    bool substitution,
     StepTrace &trace
 );
 

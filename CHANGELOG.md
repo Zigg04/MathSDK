@@ -2,6 +2,38 @@
 
 All notable changes to MathSDK are documented in this file.
 
+## [0.6.0] - 2026-12-23
+
+### Added
+
+- `context` in the arithmetic steps of `math_sdk_evaluate_steps` and
+  `math_sdk_substitute_steps`: the whole expression before and after the step
+  and the range that changed in each. The `3 + 4` of `2*(3 + 4) - 5` is
+  `[2, 9)` there and becomes the `[2, 3)` of `2*7 - 5`. Each context starts
+  with the text the previous one ended with.
+
+- `math_sdk_solve_linear_system_method_steps`: the steps of a system by
+  `elimination` or `substitution`, as a student writes them, for two
+  equations in two variables with rational coefficients and a unique
+  solution. `2*x + y = 5; x - y = 1` adds up to `3*x = 6`.
+  `math_sdk_solve_linear_system_steps` still traces Cramer's rule.
+
+### Fixed
+
+- The `multiply` step keeps the parentheses of a fraction on its right:
+  `2*(6/4)` goes on as `2*(3/2)`, not `2*3/2`.
+- `math_sdk_limit` answers at a symbolic target: `sin(x)/x` at `a` is
+  `sin(a)/a`, where every such limit without a cancellation was
+  `MATHSDK_STATUS_INTERNAL_ERROR`. Its trace is a `direct_substitution`. A
+  target that contains the variable of the limit is
+  `MATHSDK_STATUS_INVALID_ARGUMENT`.
+- `math_sdk_evaluate_numeric` returns `MATHSDK_STATUS_NOT_IMPLEMENTED` for a
+  value too large for a `double`, such as `2**100000`, instead of
+  `MATHSDK_STATUS_OK` with infinity.
+- `math_sdk_solve` returns `MATHSDK_STATUS_NOT_IMPLEMENTED` for an equation
+  in other variables, such as `y**2 = 9` solved for `x`, instead of `[]` with
+  a `contradiction` step: whether it holds depends on `y`.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

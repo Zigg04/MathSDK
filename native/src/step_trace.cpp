@@ -375,6 +375,11 @@ void StepTrace::set_data(std::size_t step, boost::json::object data)
     steps_.at(step).data = std::move(data);
 }
 
+void StepTrace::set_context(std::size_t step, boost::json::object context)
+{
+    steps_.at(step).context = std::move(context);
+}
+
 void StepTrace::append(const StepTrace &other)
 {
     const auto offset = steps_.size();
@@ -408,6 +413,9 @@ std::string StepTrace::to_json() const
         boost::json::object entry;
         entry["before"] = step.before;
         entry["after"] = step.after;
+        if (!step.context.empty()) {
+            entry["context"] = step.context;
+        }
         entry["rule"] = step.rule;
         if (!step.operand.empty()) {
             entry["operand"] = step.operand;

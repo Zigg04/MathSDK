@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.6.0
+
+- **New `MathStep.context`:** where a step of `evaluateWithSteps` or
+  `substituteWithSteps` acted, as the whole expression before and after it
+  and the `MathRange` that changed in each. It is `null` where `before` and
+  `after` are already whole, such as in an equation. Each context starts with
+  the text the previous one ended with.
+- **New `MathStep.parts`:** the indexes of the earlier steps that a rule such
+  as `sum_rule` or `chain_rule` combines. They were in the raw JSON only.
+- **New `method` in `solveSystemWithSteps`:** the steps by
+  `MathSystemMethod.elimination` or `.substitution` instead of Cramer's rule,
+  for two equations in two variables with rational coefficients and a unique
+  solution. `MathStep.operand` names the equality a substitution used, such
+  as `x = 2`. The raw call is `solveLinearSystemMethodSteps`.
+- **Fixed:** `limit` answers at a symbolic target (`sin(x)/x` at `a` is
+  `sin(a)/a`) instead of failing with an internal error.
+- **Fixed:** `evaluateNumeric` throws `MATHSDK_STATUS_NOT_IMPLEMENTED` for a
+  value too large for a `double`, such as `2^100000`, instead of returning
+  infinity.
+- **Fixed:** `solve` throws `MATHSDK_STATUS_NOT_IMPLEMENTED` when the equation
+  does not contain the variable, such as `y^2 = 9` for `x`, instead of
+  returning no roots.
+
 ## 0.5.0
 
 - **New `solveNumeric`, `solveNumericAsync` and the typed

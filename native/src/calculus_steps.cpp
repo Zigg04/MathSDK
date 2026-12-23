@@ -31,14 +31,6 @@ bool depends(const Expr &f, const Var &x)
     return SymEngine::has_symbol(*f, *x);
 }
 
-bool is_finite_value(const Expr &value)
-{
-    return SymEngine::free_symbols(*value).empty()
-        && !eq(*value, *SymEngine::ComplexInf)
-        && !eq(*value, *SymEngine::Nan)
-        && !SymEngine::is_a_sub<SymEngine::Infty>(*value);
-}
-
 Expr substitute(const Expr &f, const Var &x, const Expr &value)
 {
     const SymEngine::map_basic_basic replacement{{x, value}};
@@ -368,6 +360,15 @@ void reciprocal_substitution(
 }
 
 } // namespace
+
+bool is_finite_value(const Expr &value)
+{
+    if (eq(*value, *SymEngine::Nan) || SymEngine::is_a_sub<SymEngine::Infty>(*value)) {
+        return false;
+    }
+    const auto args = value->get_args();
+    return std::all_of(args.begin(), args.end(), is_finite_value);
+}
 
 void trace_derivative(const Expr &f, const Var &x, int order, StepTrace &trace)
 {
