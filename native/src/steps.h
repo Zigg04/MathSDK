@@ -69,6 +69,7 @@ private:
 Expr parse(const std::string &text);
 Expr substitute_real(const Expr &expr, const SymEngine::map_basic_basic &values);
 std::string str(const Expr &expr);
+std::vector<Expr> printed_terms(const Expr &sum);
 std::string digits_of(const Expr &expr, unsigned digits);
 std::optional<std::string> polished_root(const Expr &f, const Var &x, double lo, double hi);
 bool split_square(const Expr &radicand, long long &outside, long long &inside);

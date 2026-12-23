@@ -117,7 +117,7 @@ Expr differentiate(const Expr &f, const Var &x, StepTrace &trace)
     };
     if (is_a<SymEngine::Add>(*f)) {
         result = SymEngine::zero;
-        for (const auto &term : f->get_args()) {
+        for (const auto &term : printed_terms(f)) {
             result = SymEngine::add(result, derive(term));
         }
         rule = "sum_rule";

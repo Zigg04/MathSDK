@@ -440,7 +440,7 @@ RCP<const Basic> integrate(
     if (SymEngine::is_a<SymEngine::Add>(*expr)) {
         RCP<const Basic> sum = SymEngine::zero;
         std::vector<std::size_t> parts;
-        for (const auto &term : expr->get_args()) {
+        for (const auto &term : printed_terms(expr)) {
             const auto term_integral = integrate_part(term, x, trace, depth, parts);
             if (term_integral.is_null()) {
                 return SymEngine::RCP<const Basic>();

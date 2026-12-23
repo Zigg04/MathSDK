@@ -448,6 +448,27 @@ std::string str(const Expr &expr)
     return printer.apply(in_school_form(expr));
 }
 
+// Add::get_args follows a hash table, whose order changes with the standard
+// library; this is the order the terms are printed in.
+std::vector<Expr> printed_terms(const Expr &sum)
+{
+    const auto &add = SymEngine::down_cast<const SymEngine::Add &>(*sum);
+    const auto before = [](const Expr &a, const Expr &b) { return !a->__eq__(*b) && a->__cmp__(*b) == -1; };
+    std::vector<Expr> keys;
+    for (const auto &term : add.get_dict()) {
+        keys.push_back(term.first);
+    }
+    std::sort(keys.begin(), keys.end(), before);
+    std::vector<Expr> terms;
+    if (!add.get_coef()->is_zero()) {
+        terms.push_back(add.get_coef());
+    }
+    for (const auto &key : keys) {
+        terms.push_back(SymEngine::mul(add.get_dict().at(key), key));
+    }
+    return terms;
+}
+
 bool perfect_power(const Expr &value, long long &base, int &exponent)
 {
     if (!SymEngine::is_a<SymEngine::Integer>(*value)) {
