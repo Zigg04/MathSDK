@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - **New `solveNumeric`, `solveNumericAsync` and the typed
   `solveNumericRoots`:** the real roots of any equation between two bounds,

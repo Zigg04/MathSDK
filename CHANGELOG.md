@@ -2,7 +2,7 @@
 
 All notable changes to MathSDK are documented in this file.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-22
 
 ### Added
 

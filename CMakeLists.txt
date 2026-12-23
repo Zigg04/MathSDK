@@ -94,6 +94,9 @@ target_compile_features(mathsdk PRIVATE cxx_std_17)
 target_compile_definitions(mathsdk PRIVATE
   MATHSDK_BUILD
   MATHSDK_VERSION="${MATHSDK_VERSION}"
+  # Boost 1.80 redefines std::numeric_limits<__float128>, which libstdc++ 14+
+  # already provides; MathSDK never uses __float128.
+  BOOST_CSTDFLOAT_NO_LIBQUADMATH_SUPPORT
 )
 target_include_directories(mathsdk
   PUBLIC
