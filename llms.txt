@@ -18,7 +18,7 @@ case — it states the function's exact coverage and ceiling.
 `_DOMAIN_ERROR`, `_NOT_IMPLEMENTED`, `_INTERNAL_ERROR`. Never repurposed across
 releases — see CHANGELOG.md.
 
-## API surface (32 functions)
+## API surface (33 functions)
 
 - `math_sdk_version` — SDK version string.
 - `math_sdk_evaluate` — parse + canonicalize an exact expression (arithmetic, fractions, powers, roots, constants, symbolic expressions).
@@ -28,7 +28,8 @@ releases — see CHANGELOG.md.
 - `math_sdk_evaluate_digits` — evaluate to 1–100 significant digits; a value whose digits cannot be confirmed, or a decimal input such as `0.1`, is `NOT_IMPLEMENTED`.
 - `math_sdk_derivative` — derivative with respect to a symbol, any order.
 - `math_sdk_solve` — single-variable equation solving, finite root sets only: polynomial, rational, and exponential or logarithmic equations that reduce to them (`4**x - 3*2**x + 2 = 0` → `["0","1"]`, `2**x = 3` → `["log(3)/log(2)"]`).
-- `math_sdk_solve_numeric` — real roots in `[lower, upper]` as decimals (`["0.739085133215161"]`); only roots where the sides cross are found.
+- `math_sdk_solve_numeric` — real roots in `[lower, upper]` as decimals (`["0.739085133215161"]`); roots where the sides cross or touch; one at the edge of the domain, such as that of `sqrt(x) = 0`, can be missed.
+- `math_sdk_sample` — points of a curve in `[lower, upper]` as stretches of `[x, y]` pairs, broken where it does not exist and at asymptotes (`1/x` between `-1` and `1` → two stretches).
 - `math_sdk_solve_inequality` — polynomial and rational inequalities (`<`, `<=`, `>`, `>=`) as intervals in increasing order: `x**2 - 4 > 0` → `[{"lower":"-oo","upper":"-2","lower_closed":false,"upper_closed":false},{"lower":"2","upper":"oo","lower_closed":false,"upper_closed":false}]`; `[]` when nothing satisfies it.
 - `math_sdk_solve_trigonometric` — general solution of an equation polynomial in one of `sin`, `cos`, `tan` of `a*x + b`, as families `x = value + k*period`: `sin(x) = 1/2` → `[{"value":"(1/6)*pi","period":"2*pi"},{"value":"(5/6)*pi","period":"2*pi"}]`, `sin(x) = 0` → `[{"value":"0","period":"pi"}]`.
 - `math_sdk_solve_linear_system` — linear systems; without a unique solution and with rational coefficients, row reduced: free variables map to themselves, an inconsistent system is `DOMAIN_ERROR`.

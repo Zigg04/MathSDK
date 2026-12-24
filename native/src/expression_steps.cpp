@@ -446,7 +446,7 @@ private:
             }
             const auto before = trace_.size();
             const auto result = step(node, "add", left + " + " + factor(right, false));
-            columns(left, right, true, before);
+            columns(left, right, true, result, before);
             return result;
         }
         case Kind::Subtract: {
@@ -458,7 +458,7 @@ private:
             }
             const auto before = trace_.size();
             const auto result = step(node, "subtract", left + " - " + factor(right, false));
-            columns(left, right, false, before);
+            columns(left, right, false, result, before);
             return result;
         }
         case Kind::Multiply: {
@@ -539,43 +539,95 @@ private:
         return after;
     }
 
-    void columns(const std::string &top, const std::string &bottom, bool adding, std::size_t before)
+    void columns(const std::string &left, const std::string &right, bool adding, const std::string &result_text, std::size_t before)
     {
-        const auto digits = [](const std::string &text) {
-            return !text.empty() && std::all_of(text.begin(), text.end(), [](char c) {
-                return std::isdigit(static_cast<unsigned char>(c)) != 0;
-            });
-        };
-        if (trace_.size() == before || !digits(top) || !digits(bottom)
-            || (!adding && (top.size() < bottom.size() || (top.size() == bottom.size() && top < bottom)))) {
+        auto top = decimal_digits(left);
+        auto bottom = decimal_digits(right);
+        if (trace_.size() == before || !top || !bottom) {
             return;
         }
-        const auto digit_at = [](const std::string &number, std::size_t place) -> int {
-            return place < number.size() ? number[number.size() - 1 - place] - '0' : -1;
+        const auto decimals = std::max(top->second.size(), bottom->second.size());
+        const auto places = std::max(top->first.size(), bottom->first.size()) + decimals;
+        const auto digit_at = [&](const auto &number, std::size_t place) -> int {
+            const auto &[whole, fraction] = number;
+            const auto &digits = place < decimals ? fraction : whole;
+            const auto index = place < decimals ? static_cast<std::ptrdiff_t>(decimals - 1 - place)
+                                                : static_cast<std::ptrdiff_t>(whole.size() - 1 - (place - decimals));
+            return index >= 0 && index < static_cast<std::ptrdiff_t>(digits.size()) ? digits[index] - '0' : -1;
         };
+        const auto padded = [&](const auto &number) {
+            std::string digits;
+            for (auto place = places; place-- > 0;) {
+                digits += static_cast<char>('0' + std::max(digit_at(number, place), 0));
+            }
+            return digits;
+        };
+        const bool swapped = !adding && padded(*top) < padded(*bottom);
+        if (swapped) {
+            std::swap(top, bottom);
+        }
         boost::json::array result;
+        std::string written;
         int carry = 0;
-        for (std::size_t place = 0; place < std::max(top.size(), bottom.size()); ++place) {
-            const auto upper = digit_at(top, place);
-            const auto lower = digit_at(bottom, place);
+        for (std::size_t place = 0; place < places; ++place) {
+            const auto upper = digit_at(*top, place);
+            const auto lower = digit_at(*bottom, place);
             boost::json::object column{
                 {"top", upper < 0 ? boost::json::value(nullptr) : boost::json::value(upper)},
                 {"bottom", lower < 0 ? boost::json::value(nullptr) : boost::json::value(lower)},
             };
             const auto value = adding ? std::max(upper, 0) + std::max(lower, 0) + carry
                                       : std::max(upper, 0) - std::max(lower, 0) - carry;
-            if (adding) {
-                carry = value / 10;
-                column["write"] = value % 10;
-                column["carry"] = carry;
-            } else {
-                carry = value < 0 ? 1 : 0;
-                column["write"] = value + 10 * carry;
-                column["borrow"] = carry;
-            }
+            const auto write = (value + 10) % 10;
+            carry = adding ? value / 10 : value < 0;
+            column["write"] = write;
+            column[adding ? "carry" : "borrow"] = carry;
             result.push_back(std::move(column));
+            written.insert(written.begin(), static_cast<char>('0' + write));
         }
-        trace_.set_data(trace_.size() - 1, {{"columns", std::move(result)}});
+        if (decimals > 0) {
+            written.insert(places - decimals, ".");
+        }
+        // Decimals are doubles: past their 15 digits the engine's result is
+        // rounded and the columns would end in a different number.
+        if (significant((carry == 1 ? "1" : "") + written) != significant(result_text.substr(swapped ? 1 : 0))) {
+            return;
+        }
+        boost::json::object data{{"columns", std::move(result)}};
+        if (decimals > 0) {
+            data["decimals"] = decimals;
+        }
+        if (swapped) {
+            data["swapped"] = true;
+        }
+        trace_.set_data(trace_.size() - 1, std::move(data));
+    }
+
+    static std::string significant(std::string number)
+    {
+        if (number.find('.') != std::string::npos) {
+            number.erase(number.find_last_not_of('0') + 1);
+            if (number.back() == '.') {
+                number.pop_back();
+            }
+        }
+        return number.erase(0, std::min(number.find_first_not_of('0'), number.size()));
+    }
+
+    static std::optional<std::pair<std::string, std::string>> decimal_digits(const std::string &text)
+    {
+        const auto point = text.find('.');
+        const auto whole = text.substr(0, point);
+        const auto fraction = point == std::string::npos ? "" : text.substr(point + 1);
+        const auto digits = [](const std::string &part) {
+            return std::all_of(part.begin(), part.end(), [](char c) {
+                return std::isdigit(static_cast<unsigned char>(c)) != 0;
+            });
+        };
+        if (whole.empty() || !digits(whole) || !digits(fraction)) {
+            return std::nullopt;
+        }
+        return std::pair{whole, fraction};
     }
 
     std::string extract_square_factor(Node &node, const std::string &call, const std::string &radicand)

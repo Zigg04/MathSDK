@@ -196,15 +196,32 @@ final class MathFreeVariables extends MathStepData {
 }
 
 final class MathColumnAddition extends MathStepData {
-  const MathColumnAddition(this.columns);
+  const MathColumnAddition(this.columns, {this.decimals = 0});
 
+  /// The columns from the last place to the first.
   final List<({int? top, int? bottom, int write, int carry})> columns;
+
+  /// How many of [columns] are right of the decimal point.
+  final int decimals;
 }
 
 final class MathColumnSubtraction extends MathStepData {
-  const MathColumnSubtraction(this.columns);
+  const MathColumnSubtraction(
+    this.columns, {
+    this.decimals = 0,
+    this.isSwapped = false,
+  });
 
+  /// The columns from the last place to the first.
   final List<({int? top, int? bottom, int write, int borrow})> columns;
+
+  /// How many of [columns] are right of the decimal point.
+  final int decimals;
+
+  /// Whether the result is negative: [columns] then subtract the first number
+  /// from the second, `30 - 12` for `12 - 30`, and the result takes a minus
+  /// sign.
+  final bool isSwapped;
 }
 
 final class MathSignTable extends MathStepData {
@@ -313,6 +330,52 @@ extension MathSdkTyped on MathSdk {
       for (final root in _decodeList(raw, 'solveNumeric'))
         double.tryParse(root) ??
             (throw _parseError('solveNumeric', 'decimal roots', raw)),
+    ];
+  }
+
+  /// The curve [expression] between [lower] and [upper], ready to be joined
+  /// with straight lines: one list of points per stretch, from left to right.
+  ///
+  /// The curve does not exist, or breaks at an asymptote or a jump, between
+  /// one stretch and the next: `1/x` between -1 and 1 has two. It is empty
+  /// when the curve exists nowhere. Toward an asymptote the last values can be
+  /// far larger than the rest, so choose the visible heights from the others.
+  ///
+  /// [points], from 2 to 2000, are taken evenly and more are added where the
+  /// curve bends. A gap narrower than a step can be missed.
+  List<List<({double x, double y})>> sampleCurve({
+    required String expression,
+    required String variable,
+    required String lower,
+    required String upper,
+    int points = 200,
+  }) {
+    final raw = sample(
+      expression: expression,
+      variable: variable,
+      lower: lower,
+      upper: upper,
+      points: points,
+    );
+    final stretches = _decode(raw, 'sample');
+    if (stretches is! List) {
+      throw _parseError('sample', 'a JSON array', raw);
+    }
+    return [
+      for (final stretch in stretches)
+        [
+          if (stretch is! List)
+            throw _parseError('sample', 'lists of points', raw)
+          else
+            for (final point in stretch)
+              switch (point) {
+                [final num x, final num y] => (
+                  x: x.toDouble(),
+                  y: y.toDouble(),
+                ),
+                _ => throw _parseError('sample', '[x, y] points', raw),
+              },
+        ],
     ];
   }
 
@@ -599,6 +662,8 @@ MathStepData? _decodeStepData(Object? data, String call, String raw) {
     ),
     {'columns': final List<Object?> columns} => _decodeColumns(
       columns,
+      decimals: data['decimals'] as int? ?? 0,
+      isSwapped: data['swapped'] == true,
       call,
       raw,
     ),
@@ -621,7 +686,13 @@ MathStepData? _decodeStepData(Object? data, String call, String raw) {
   };
 }
 
-MathStepData _decodeColumns(List<Object?> columns, String call, String raw) {
+MathStepData _decodeColumns(
+  List<Object?> columns,
+  String call,
+  String raw, {
+  required int decimals,
+  required bool isSwapped,
+}) {
   final additions = [
     for (final column in columns)
       switch (column) {
@@ -636,7 +707,10 @@ MathStepData _decodeColumns(List<Object?> columns, String call, String raw) {
       },
   ].nonNulls;
   if (additions.length == columns.length) {
-    return MathColumnAddition(List.unmodifiable(additions));
+    return MathColumnAddition(
+      List.unmodifiable(additions),
+      decimals: decimals,
+    );
   }
   final subtractions = [
     for (final column in columns)
@@ -652,7 +726,11 @@ MathStepData _decodeColumns(List<Object?> columns, String call, String raw) {
       },
   ].nonNulls;
   if (subtractions.length == columns.length) {
-    return MathColumnSubtraction(List.unmodifiable(subtractions));
+    return MathColumnSubtraction(
+      List.unmodifiable(subtractions),
+      decimals: decimals,
+      isSwapped: isSwapped,
+    );
   }
   throw _parseError(call, 'columns with a carry or a borrow', raw);
 }

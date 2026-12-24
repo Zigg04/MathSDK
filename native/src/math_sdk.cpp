@@ -175,6 +175,23 @@ MathSdkStatus write_result(const std::string &result, char **out_result, char **
         : MATHSDK_STATUS_OK;
 }
 
+// A decimal that lands on a pole gives a double infinity, which prints as
+// `-inf.0`: no other call could read that back.
+MathSdkStatus reject_non_finite(const mathsdk::Expr &value, char **out_error)
+{
+    if (!SymEngine::is_a<SymEngine::RealDouble>(*value)) {
+        return MATHSDK_STATUS_OK;
+    }
+    const double number = SymEngine::down_cast<const SymEngine::RealDouble &>(*value).as_double();
+    if (std::isnan(number)) {
+        return write_error(MATHSDK_STATUS_DOMAIN_ERROR, "Expression is undefined", out_error);
+    }
+    if (std::isinf(number)) {
+        return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, "The result is not a finite double", out_error);
+    }
+    return MATHSDK_STATUS_OK;
+}
+
 MathSdkStatus symengine_canonicalize(
     const char *expression,
     std::string &out_canonical,
@@ -196,6 +213,9 @@ MathSdkStatus symengine_canonicalize(
                 "Expression is undefined",
                 out_error
             );
+        }
+        if (const auto status = reject_non_finite(parsed, out_error); status != MATHSDK_STATUS_OK) {
+            return status;
         }
         out_canonical = mathsdk::str(parsed);
         return MATHSDK_STATUS_OK;
@@ -382,6 +402,10 @@ MathSdkStatus compute_substitute(
         }
         if (SymEngine::eq(*substituted, *SymEngine::Nan)) {
             return write_error(MATHSDK_STATUS_DOMAIN_ERROR, "Expression is undefined", out_error);
+        }
+
+        if (const auto status = reject_non_finite(substituted, out_error); status != MATHSDK_STATUS_OK) {
+            return status;
         }
 
         const auto result = mathsdk::str(substituted);
@@ -2124,7 +2148,28 @@ MathSdkStatus compute_solve_numeric(
                 ));
             }
         };
+        // Whether f may reach 0 between the neighbors of k without changing
+        // sign at any of them. Within a step it falls about as much as it
+        // does from one point to the next.
+        const auto dips = [&](int k, int from, int to) {
+            const double y = std::abs(values[k]);
+            const double before = std::abs(values[from]);
+            const double after = std::abs(values[to]);
+            return std::isfinite(before) && std::isfinite(y) && std::isfinite(after)
+                && (values[from] < 0) == (values[k] < 0) && (values[to] < 0) == (values[k] < 0)
+                && values[from] != 0 && values[to] != 0
+                && (from == k || y < before) && y <= after && y <= 4 * (std::max(before, after) - y);
+        };
         for (int k = 0; k <= intervals; ++k) {
+            const int from = std::max(k - 1, 0);
+            const int to = std::min(k + 1, intervals);
+            if (values[k] != 0 && dips(k, from, to)) {
+                for (const auto &root : mathsdk::roots_in_dip(f, x, points[from], points[to])) {
+                    if (!zeroes_a_denominator(denominators, x, std::stod(root), points[from], points[to])) {
+                        json_roots.push_back(boost::json::string(root));
+                    }
+                }
+            }
             if (values[k] == 0) {
                 keep(points[k], std::max(k - 1, 0), std::min(k + 1, intervals));
                 continue;
@@ -2137,6 +2182,98 @@ MathSdkStatus compute_solve_numeric(
             }
         }
         return write_result(boost::json::serialize(json_roots), out_result, out_error);
+    } catch (SymEngine::SymEngineException &error) {
+        return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
+    } catch (const std::exception &error) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
+    } catch (...) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
+    }
+}
+
+MathSdkStatus compute_sample(
+    const char *expression,
+    const char *variable,
+    const char *lower,
+    const char *upper,
+    int points,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    if (out_result == nullptr || out_error == nullptr) {
+        return MATHSDK_STATUS_INVALID_ARGUMENT;
+    }
+
+    *out_result = nullptr;
+    *out_error = nullptr;
+
+    if (is_blank(expression) || is_blank(variable) || is_blank(lower) || is_blank(upper)) {
+        return write_error(
+            MATHSDK_STATUS_INVALID_ARGUMENT,
+            "expression, variable, lower and upper are required",
+            out_error
+        );
+    }
+    if (points < 2 || points > 2000) {
+        return write_error(MATHSDK_STATUS_INVALID_ARGUMENT, "points must be between 2 and 2000", out_error);
+    }
+
+    try {
+        const auto parsed_var = mathsdk::parse(variable);
+        if (!SymEngine::is_a<SymEngine::Symbol>(*parsed_var)) {
+            return write_error(
+                MATHSDK_STATUS_INVALID_ARGUMENT,
+                "variable must be a single symbol, e.g. \"x\"",
+                out_error
+            );
+        }
+        const auto x = SymEngine::rcp_static_cast<const SymEngine::Symbol>(parsed_var);
+        double a = 0;
+        double b = 0;
+        if (!real_bound(lower, a) || !real_bound(upper, b) || !(a < b)) {
+            return write_error(
+                MATHSDK_STATUS_INVALID_ARGUMENT,
+                "lower and upper must be real numbers with lower < upper",
+                out_error
+            );
+        }
+        const auto f = mathsdk::parse(expression);
+        if (SymEngine::is_a_Boolean(*f)) {
+            return write_error(
+                MATHSDK_STATUS_INVALID_ARGUMENT,
+                "expression cannot be an equation or an inequality",
+                out_error
+            );
+        }
+        for (const auto &symbol : SymEngine::free_symbols(*f)) {
+            if (!SymEngine::eq(*symbol, *x)) {
+                return write_error(
+                    MATHSDK_STATUS_INVALID_ARGUMENT,
+                    ("the expression can only contain " + x->get_name()).c_str(),
+                    out_error
+                );
+            }
+        }
+        const auto stretches = mathsdk::sample_curve(
+            [&](double point) { return real_value_at(f, x, point); }, a, b, points
+        );
+        if (stretches.empty()) {
+            // Throws for a function with no numeric value here, which would
+            // otherwise read as one that is nowhere defined.
+            SymEngine::eval_complex_double(
+                *mathsdk::substitute_real(f, {{x, SymEngine::real_double(a + (b - a) * 0.382)}})
+            );
+        }
+        boost::json::array json;
+        for (const auto &stretch : stretches) {
+            boost::json::array pairs;
+            for (const auto &point : stretch) {
+                pairs.push_back(boost::json::array{point.x, point.y});
+            }
+            json.push_back(std::move(pairs));
+        }
+        return write_result(boost::json::serialize(json), out_result, out_error);
     } catch (SymEngine::SymEngineException &error) {
         return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
     } catch (const std::exception &error) {
@@ -2932,6 +3069,19 @@ MathSdkStatus math_sdk_solve_numeric(
 ) noexcept
 {
     return compute_solve_numeric(equation, variable, lower, upper, out_result, out_error);
+}
+
+MathSdkStatus math_sdk_sample(
+    const char *expression,
+    const char *variable,
+    const char *lower,
+    const char *upper,
+    int points,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_sample(expression, variable, lower, upper, points, out_result, out_error);
 }
 
 MathSdkStatus math_sdk_solve_inequality(

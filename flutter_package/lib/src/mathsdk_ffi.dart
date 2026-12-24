@@ -521,6 +521,48 @@ final class MathSdk {
     }
   }
 
+  /// The curve [expression] between [lower] and [upper] as the raw JSON
+  /// string; `sampleCurve` parses it.
+  ///
+  /// It evaluates the expression some hundreds of times in one native call.
+  String sample({
+    required String expression,
+    required String variable,
+    required String lower,
+    required String upper,
+    int points = 200,
+  }) {
+    final nativeExpression = expression.toNativeChar();
+    final nativeVariable = variable.toNativeChar();
+    final nativeLower = lower.toNativeChar();
+    final nativeUpper = upper.toNativeChar();
+    final resultOut = calloc<Pointer<Char>>();
+    final errorOut = calloc<Pointer<Char>>();
+
+    try {
+      final status = _bindings.math_sdk_sample(
+        nativeExpression,
+        nativeVariable,
+        nativeLower,
+        nativeUpper,
+        points,
+        resultOut,
+        errorOut,
+      );
+      _throwIfError(status, errorOut);
+      return resultOut.value.readDartString();
+    } finally {
+      _bindings.math_sdk_free_string(resultOut.value);
+      _bindings.math_sdk_free_string(errorOut.value);
+      calloc.free(nativeExpression);
+      calloc.free(nativeVariable);
+      calloc.free(nativeLower);
+      calloc.free(nativeUpper);
+      calloc.free(resultOut);
+      calloc.free(errorOut);
+    }
+  }
+
   String solveInequality({
     required String inequality,
     required String variable,

@@ -1,5 +1,9 @@
 #include "steps.h"
 
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+
 #include <boost/math/constants/constants.hpp>
 #include <boost/multiprecision/cpp_bin_float.hpp>
 #include <symengine/add.h>
@@ -113,8 +117,9 @@ T function_value(const SymEngine::OneArgFunction &function, const Substitution<T
     }
 }
 
-// A decimal typed in an equation was already rounded to a double; solving
-// keeps that double, while a value asked for to more digits rejects it.
+// A decimal typed in an equation was already rounded to a double. Solving
+// reads it back as typed, so x**2 - 0.2*x + 0.01 still touches 0 at 0.1,
+// while a value asked for to more digits rejects it.
 template <class T>
 T value_of(const SymEngine::Basic &node, const Substitution<T> *at)
 {
@@ -132,7 +137,10 @@ T value_of(const SymEngine::Basic &node, const Substitution<T> *at)
         if (at == nullptr) {
             throw SymEngine::NotImplementedError("decimals are approximate: write 0.1 as 1/10");
         }
-        return T(SymEngine::down_cast<const SymEngine::RealDouble &>(node).as_double());
+        const double value = SymEngine::down_cast<const SymEngine::RealDouble &>(node).as_double();
+        char text[32];
+        std::snprintf(text, sizeof text, "%.15g", value);
+        return std::strtod(text, nullptr) == value ? T(text) : T(value);
     }
     if (SymEngine::is_a<SymEngine::Constant>(node)) {
         return constant_value<T>(node);
@@ -191,46 +199,116 @@ std::string digits_of(const Expr &expr, unsigned digits)
     return shown;
 }
 
+namespace
+{
+
+std::optional<std::string> root_between(const std::function<Fine(const Fine &)> &at, Fine a, Fine b)
+{
+    Fine f_a = at(a);
+    const Fine f_b = at(b);
+    if (!boost::multiprecision::isfinite(f_a) || !boost::multiprecision::isfinite(f_b) || f_a == 0 || f_b == 0
+        || (f_a < 0) == (f_b < 0)) {
+        return std::nullopt;
+    }
+    if (a < 0 && 0 < b && at(Fine(0)) == 0) {
+        return std::string("0.0");
+    }
+    for (int step = 0; step < 200 && b - a > 1e-25 * (abs(a) + abs(b)); ++step) {
+        const Fine mid = (a + b) / 2;
+        const Fine f_mid = at(mid);
+        if (!boost::multiprecision::isfinite(f_mid)) {
+            return std::nullopt;
+        }
+        if (f_mid == 0) {
+            return double_style(mid.str(15));
+        }
+        if ((f_mid < 0) == (f_a < 0)) {
+            a = mid;
+            f_a = f_mid;
+        } else {
+            b = mid;
+        }
+    }
+    return double_style(Fine((a + b) / 2).str(15));
+}
+
+std::function<Fine(const Fine &)> evaluator(const Expr &f, const Var &x)
+{
+    return [&f, &x](const Fine &point) {
+        const Substitution<Fine> substitution{*x, point};
+        return value_of<Fine>(*f, &substitution);
+    };
+}
+
+} // namespace
+
 // In doubles, x - sin(x) near its root 0 or the expanded (x - 1)**5 near 1
 // is rounding noise, and bisection lands anywhere in that noise. At 150
 // digits the noise is far below the 15 digits written.
 std::optional<std::string> polished_root(const Expr &f, const Var &x, double lo, double hi)
 {
     try {
-        const auto at = [&](const Fine &point) {
-            const Substitution<Fine> substitution{*x, point};
-            return value_of<Fine>(*f, &substitution);
-        };
-        Fine a(lo);
-        Fine b(hi);
-        Fine f_a = at(a);
-        const Fine f_b = at(b);
-        if (!boost::multiprecision::isfinite(f_a) || !boost::multiprecision::isfinite(f_b) || f_a == 0 || f_b == 0
-            || (f_a < 0) == (f_b < 0)) {
-            return std::nullopt;
-        }
-        if (a < 0 && 0 < b && at(Fine(0)) == 0) {
-            return std::string("0.0");
-        }
-        for (int step = 0; step < 200 && b - a > 1e-25 * (abs(a) + abs(b)); ++step) {
-            const Fine mid = (a + b) / 2;
-            const Fine f_mid = at(mid);
-            if (!boost::multiprecision::isfinite(f_mid)) {
-                return std::nullopt;
-            }
-            if (f_mid == 0) {
-                return double_style(mid.str(15));
-            }
-            if ((f_mid < 0) == (f_a < 0)) {
-                a = mid;
-                f_a = f_mid;
-            } else {
-                b = mid;
-            }
-        }
-        return double_style(Fine((a + b) / 2).str(15));
+        return root_between(evaluator(f, x), Fine(lo), Fine(hi));
     } catch (const SymEngine::SymEngineException &) {
         return std::nullopt;
+    }
+}
+
+// Between two points where f has the same sign, walks to where it is closest
+// to 0. It either gets there, as (x - 1)**2 does, or goes past it, and then
+// there is a root on each side. A curve that only comes close, such as
+// (x - 1)**2 + 1e-12, has none, which doubles could not tell apart.
+std::vector<std::string> roots_in_dip(const Expr &f, const Var &x, double lo, double hi)
+{
+    try {
+        const auto at = evaluator(f, x);
+        Fine a(lo);
+        Fine b(hi);
+        const Fine f_a = at(a);
+        const Fine scale = std::max(Fine(abs(f_a)), Fine(abs(at(b))));
+        const auto height = [&](const Fine &point) { return f_a < 0 ? Fine(-at(point)) : at(point); };
+        const Fine golden = (sqrt(Fine(5)) - 1) / 2;
+        Fine left = b - golden * (b - a);
+        Fine right = a + golden * (b - a);
+        Fine f_left = height(left);
+        Fine f_right = height(right);
+        const Fine width = 1e-25 * (b - a);
+        while (b - a > width) {
+            if (!boost::multiprecision::isfinite(f_left) || !boost::multiprecision::isfinite(f_right)) {
+                return {};
+            }
+            const bool is_left = f_left < f_right;
+            const Fine lowest = is_left ? f_left : f_right;
+            if (lowest < -1e-60 * scale) {
+                const Fine past = is_left ? left : right;
+                const auto first = root_between(at, Fine(lo), past);
+                const auto second = root_between(at, past, Fine(hi));
+                return first && second ? std::vector{*first, *second} : std::vector<std::string>{};
+            }
+            if (is_left) {
+                b = right;
+                right = left;
+                f_right = f_left;
+                left = b - golden * (b - a);
+                f_left = height(left);
+            } else {
+                a = left;
+                left = right;
+                f_left = f_right;
+                right = a + golden * (b - a);
+                f_right = height(right);
+            }
+        }
+        const Fine closest = (a + b) / 2;
+        if (height(closest) > 1e-20 * scale) {
+            return {};
+        }
+        if (lo < 0 && 0 < hi && abs(closest) < 1e-20 * (Fine(hi) - lo)) {
+            return {"0.0"};
+        }
+        return {double_style(closest.str(15))};
+    } catch (const SymEngine::SymEngineException &) {
+        return {};
     }
 }
 

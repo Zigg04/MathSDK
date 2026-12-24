@@ -2,6 +2,32 @@
 
 All notable changes to MathSDK are documented in this file.
 
+## [0.7.0] - 2026-12-23
+
+### Added
+
+- `math_sdk_sample`: the points of a curve between two bounds, in stretches
+  ready to be joined with straight lines. It breaks the curve where it does
+  not exist and at asymptotes and jumps, and adds points where it bends:
+  `1/x` between `-1` and `1` has two stretches, and `sqrt(x)` between `-4`
+  and `4` one that starts at `[0, 0]`.
+- `data.columns` in the `add` and `subtract` steps of decimals, with
+  `data.decimals`, the number of columns right of the point, and of
+  differences with a negative result, with `data.swapped`: `12 - 30` carries
+  the columns of `30 - 12`. A sum the engine rounds to 15 digits has none.
+  The C header documents `data.columns`.
+
+### Fixed
+
+- `math_sdk_solve_numeric` finds the roots where the two sides touch without
+  crossing, such as `1` in `(x - 1)**2 = 0` and `pi/2` in `sin(x) = 1`, and
+  two roots within one step of the search. They were missing from the list.
+- `math_sdk_substitute` and `math_sdk_evaluate` return
+  `MATHSDK_STATUS_NOT_IMPLEMENTED` when a decimal gives an infinite double,
+  such as `1/(x - 3)` at `3.0`, instead of `MATHSDK_STATUS_OK` with `inf.0`,
+  which `math_sdk_evaluate_numeric` rejected with
+  `MATHSDK_STATUS_PARSE_ERROR`.
+
 ## [0.6.0] - 2026-12-23
 
 ### Added

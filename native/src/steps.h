@@ -1,6 +1,7 @@
 #ifndef MATHSDK_STEPS_H
 #define MATHSDK_STEPS_H
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -74,6 +75,7 @@ std::string str(const Expr &expr);
 std::vector<Expr> printed_terms(const Expr &sum);
 std::string digits_of(const Expr &expr, unsigned digits);
 std::optional<std::string> polished_root(const Expr &f, const Var &x, double lo, double hi);
+std::vector<std::string> roots_in_dip(const Expr &f, const Var &x, double lo, double hi);
 bool split_square(const Expr &radicand, long long &outside, long long &inside);
 bool perfect_power(const Expr &value, long long &base, int &exponent);
 std::string canonical(const std::string &expression);
@@ -175,6 +177,19 @@ struct Inequality
     std::string relation;
     std::vector<Expr> denominators;
 };
+
+struct CurvePoint
+{
+    double x;
+    double y;
+};
+
+std::vector<std::vector<CurvePoint>> sample_curve(
+    const std::function<double(double)> &f,
+    double lower,
+    double upper,
+    int count
+);
 
 std::vector<RealInterval> inequality_solution(const Inequality &inequality, const Var &x, StepTrace *trace);
 std::string intervals_str(const std::vector<RealInterval> &intervals);

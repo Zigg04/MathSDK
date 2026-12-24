@@ -86,6 +86,7 @@ opened through the platform's own dynamic-library APIs (e.g. Dart's
 | `math_sdk_derivative` | Derivative with respect to a symbol, any order. |
 | `math_sdk_solve` | Single-variable equation solving: polynomial and rational equations, and exponential and logarithmic ones that reduce to them; finite root sets only. |
 | `math_sdk_solve_numeric` | Real roots of any equation in an interval, as decimals with 15 significant digits, where `math_sdk_solve` has no exact roots. |
+| `math_sdk_sample` | Points of a curve between two bounds, in stretches ready to draw: broken where the curve does not exist and at asymptotes, with more points where it bends. |
 | `math_sdk_solve_inequality` | Polynomial and rational inequalities with `<`, `<=`, `>` or `>=`, as a JSON array of intervals with exact bounds. |
 | `math_sdk_solve_trigonometric` | General solution of an equation in one of `sin`, `cos` or `tan` of `a*x + b`, as families `value + k*period`. |
 | `math_sdk_solve_linear_system` | Linear systems by Cramer's rule; with rational coefficients, also those without a unique solution, by Gauss-Jordan elimination (each free variable maps to itself; an inconsistent system is `MATHSDK_STATUS_DOMAIN_ERROR`). |

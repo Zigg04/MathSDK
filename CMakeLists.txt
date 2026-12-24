@@ -86,6 +86,7 @@ target_sources(mathsdk PRIVATE
   native/src/algebra_steps.cpp
   native/src/symbolic_integral.cpp
   native/src/precise_value.cpp
+  native/src/sampling.cpp
   native/src/exponential_equations.cpp
   native/src/inequalities.cpp
   native/src/trigonometric_equations.cpp

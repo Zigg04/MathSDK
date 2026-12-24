@@ -51,6 +51,30 @@ void main() {
       );
     });
 
+    test('sampleCurve breaks the curve where it does not exist', () {
+      List<List<({double x, double y})>> sample(String f, String a, String b) =>
+          sdk.sampleCurve(expression: f, variable: 'x', lower: a, upper: b);
+
+      final [left, right] = sample('1/x', '-1', '1');
+      expect(left.first, (x: -1.0, y: -1.0));
+      expect(left.last.y, lessThan(-1000));
+      expect(right.first.y, greaterThan(1000));
+      expect(right.last, (x: 1.0, y: 1.0));
+
+      expect(sample('sqrt(x)', '-4', '4').single.first, (x: 0.0, y: 0.0));
+      expect(sample('sqrt(-1 - x^2)', '-4', '4'), isEmpty);
+      expect(
+        () => sample('x + y', '-4', '4'),
+        throwsA(
+          isA<MathSdkException>().having(
+            (error) => error.status,
+            'status',
+            MathSdkStatus.MATHSDK_STATUS_INVALID_ARGUMENT,
+          ),
+        ),
+      );
+    });
+
     test('solveInequalityIntervals returns each interval with its ends', () {
       expect(
         sdk.solveInequalityIntervals(inequality: 'x^2 >= 4', variable: 'x'),
@@ -162,6 +186,27 @@ void main() {
           'first column',
           (top: 4, bottom: 8, write: 6, borrow: 1),
         ),
+      );
+
+      expect(
+        dataOf(sdk.evaluateWithSteps('3.5 + 1.25').$2, 'add'),
+        isA<MathColumnAddition>()
+            .having((data) => data.decimals, 'decimals', 2)
+            .having(
+              (data) => data.columns.first,
+              'first column',
+              (top: null, bottom: 5, write: 5, carry: 0),
+            ),
+      );
+      expect(
+        dataOf(sdk.evaluateWithSteps('12 - 30').$2, 'subtract'),
+        isA<MathColumnSubtraction>()
+            .having((data) => data.isSwapped, 'isSwapped', isTrue)
+            .having((data) => data.decimals, 'decimals', 0)
+            .having((data) => data.columns, 'columns', [
+              (top: 0, bottom: 2, write: 8, borrow: 1),
+              (top: 3, bottom: 1, write: 1, borrow: 0),
+            ]),
       );
 
       final (_, system) = sdk.solveSystemWithSteps(

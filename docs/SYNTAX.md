@@ -58,7 +58,8 @@ always written in the canonical form described below, never as typed.
 | `variable` | A single symbol, e.g. `x`. Anything else is `MATHSDK_STATUS_INVALID_ARGUMENT`. |
 | Equation (`math_sdk_solve*`) | `lhs = rhs`, or a bare expression meaning `expression = 0`. |
 | Inequality (`math_sdk_solve_inequality`) | `lhs < rhs` with exactly one of `<`, `<=`, `>`, `>=`: `(x - 1)/(x + 2) <= 0`. A chain such as `1 < x < 3` is `MATHSDK_STATUS_INVALID_ARGUMENT`: solve `1 < x` and `x < 3`. |
-| Bounds (`math_sdk_solve_numeric`) | `lower` and `upper` are real numbers with `lower < upper`, such as `0` and `2*pi`. |
+| Bounds (`math_sdk_solve_numeric`, `math_sdk_sample`) | `lower` and `upper` are real numbers with `lower < upper`, such as `0` and `2*pi`. |
+| Points (`math_sdk_sample`) | An integer from `2` to `2000`. |
 | Digits (`math_sdk_evaluate_digits`) | An integer from `1` to `100`. |
 | System (`math_sdk_solve_linear_system*`) | Equations separated by `;`, variables by `,`: `2*x + y = 5; x - y = 1` with `x,y`. |
 | Number (`math_sdk_prime_factors*`) | An integer from `1` to `10**12`, such as `360` or `2**10`. |
@@ -73,6 +74,7 @@ always written in the canonical form described below, never as typed.
 | `evaluate_numeric` | A `double`, not a string. |
 | `solve` | A JSON array of roots, `["2","3"]`, or `[]`. Not sorted. Complex roots appear as `-1 + 2*I`; roots of exponential and logarithmic equations are real and exact, `log(3)/log(2)`, `exp(2)`. |
 | `solve_numeric` | A JSON array of decimals in increasing order, `["-1.4142135623731","1.4142135623731"]`, or `[]`; a root that is a whole number is written as `3.0`. |
+| `sample` | A JSON array of stretches from left to right, each an array of `[x, y]` pairs of numbers, or `[]`: `1/x` between `-1` and `1` has two. |
 | `solve_inequality` | A JSON array of intervals in increasing order, `[{"lower":"-2","upper":"1","lower_closed":false,"upper_closed":true}]`, or `[]`. Unbounded ends are `-oo` and `oo`, always open; a single point is an interval whose ends are equal and closed. |
 | `solve_trigonometric` | A JSON array of families `x = value + k*period`, by increasing `value` in `[0, period)`: `[{"value":"(1/6)*pi","period":"2*pi"},{"value":"(5/6)*pi","period":"2*pi"}]`, or `[]`. Families half a period apart are merged, so `sin(x) = 0` is `[{"value":"0","period":"pi"}]`. |
 | `evaluate_digits` | A decimal with at most `digits` significant digits and no trailing zeros: `0.125`, `2.302585092994045684` for `log(10)` at 20, `1.606938044e+60` for `2**200` at 10. |

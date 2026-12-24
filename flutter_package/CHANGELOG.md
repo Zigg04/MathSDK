@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.7.0
+
+- **New `sampleCurve`** (raw call `sample`): the points of a curve ready to
+  draw, in one call. It breaks the curve where it does not exist and at
+  asymptotes and jumps, and adds points where it bends:
+  `sampleCurve(expression: '1/x', variable: 'x', lower: '-1', upper: '1')`
+  has two stretches.
+- **New `decimals` in `MathColumnAddition` and `MathColumnSubtraction`, and
+  `isSwapped` in the second:** `3.5 + 1.25` and `12 - 30` now carry column
+  data, where they had none. Code that draws columns must place the decimal
+  point and the minus sign.
+- **Fixed:** `solveNumericRoots` and `solveNumeric` find the roots where the
+  two sides touch without crossing, such as `1` in `(x - 1)^2 = 0`, and two
+  roots very close to each other. They were missing from the list.
+- **Fixed:** `substitute` and `evaluate` throw
+  `MATHSDK_STATUS_NOT_IMPLEMENTED` for a decimal that lands on a pole, such
+  as `1/(x - 3)` at `3.0`, instead of returning `inf.0`, which no other call
+  reads.
+
 ## 0.6.0
 
 - **New `MathStep.context`:** where a step of `evaluateWithSteps` or

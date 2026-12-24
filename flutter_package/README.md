@@ -74,6 +74,9 @@ sdk.solveSystem(equations: 'x + y = 1;2*x + 2*y = 2', variables: 'x,y');
 sdk.solveNumericRoots(equation: 'cos(x) = x', variable: 'x', lower: '0', upper: '1');
                                                      // [0.739085133215161]
 
+sdk.sampleCurve(expression: '1/x', variable: 'x', lower: '-1', upper: '1');
+// two stretches of (x: …, y: …) points, one per branch, ready to draw
+
 sdk.solveInequalityIntervals(inequality: 'x^2 >= 4', variable: 'x');
 // [(lower: '-oo', upper: '-2', lowerClosed: false, upperClosed: true),
 //  (lower: '2', upper: 'oo', lowerClosed: true, upperClosed: false)]
@@ -96,7 +99,7 @@ sdk.equivalence(
 
 Entries stay as strings because they are exact values — `3/2` and `x + 1` do
 not survive a `double`. The original `solve`, `solveLinearSystem`, `matrixOp`,
-`solveNumeric`, `solveInequality`, `solveTrigonometric`, `primeFactors` and
+`solveNumeric`, `sample`, `solveInequality`, `solveTrigonometric`, `primeFactors` and
 the `*Steps` methods still return the raw strings.
 
 ## Step-by-step traces

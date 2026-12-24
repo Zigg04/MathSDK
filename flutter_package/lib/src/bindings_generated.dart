@@ -72,6 +72,19 @@ class MathSdkBindings {
   /// in a system the equality used, such as `"x = 2"`. Some steps also carry
   /// `data`, an object with values a client may lay out itself, such as the
   /// coefficients of `identify_coefficients` or the sign table of `sign_table`.
+  ///
+  /// An `add` or `subtract` step between two non-negative numbers, whole or
+  /// decimal, carries `data.columns`, one object per column starting at the
+  /// last place: `top` and `bottom` are the digits of each number, `null` where
+  /// it has none, `write` is the digit written below, and `carry` in a sum or
+  /// `borrow` in a difference is 1 when the column passes one to the next or
+  /// takes one from it. A carry out of the last column is written in front.
+  /// `data.decimals` is how many of the columns are right of the decimal point,
+  /// and is absent when none is. `data.swapped` is `true` when the difference
+  /// is negative, and absent otherwise: the columns then subtract the first
+  /// number from the second, with the second on top, and the result takes a
+  /// minus sign, so `12 - 30` carries the columns of `30 - 12`.
+  ///
   /// A rule that combines earlier steps, such as `sum_rule` in a derivative,
   /// carries `parts`, their zero-based indexes in the array.
   ///
@@ -1052,9 +1065,13 @@ class MathSdkBindings {
   /// defined is never a root, and solutions that fill an interval, such as
   /// `x = abs(x)`, are MATHSDK_STATUS_NOT_IMPLEMENTED.
   ///
-  /// Warning: a root is found where the two sides cross, sampling the interval
-  /// in 1000 steps. A root where they touch without crossing, such as that of
-  /// `(x - 1)**2 = 0`, and two roots closer than one step, can be missed.
+  /// A root where the two sides touch without crossing, such as that of
+  /// `(x - 1)**2 = 0`, is listed once.
+  ///
+  /// Warning: the interval is sampled in 1000 steps. Three or more roots within
+  /// one step, a root where one side stops being defined, such as that of
+  /// `sqrt(x) = 0`, and one where they touch in an equation with a function such
+  /// as `gamma` can be missed.
   MathSdkStatus math_sdk_solve_numeric(
     ffi.Pointer<ffi.Char> equation,
     ffi.Pointer<ffi.Char> variable,
@@ -1095,6 +1112,73 @@ class MathSdkBindings {
           ffi.Pointer<ffi.Char>,
           ffi.Pointer<ffi.Char>,
           ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
+  /// Writes the points of the curve `expression` between `lower` and `upper`,
+  /// both real numbers such as `-3` or `2*pi`, ready to be joined with straight
+  /// lines: a JSON array of stretches from left to right, each an array of
+  /// `[x, y]` pairs of numbers in increasing `x`. `1/x` between `-1` and `1` has
+  /// two, one per branch, and `sqrt(x)` between `-4` and `4` one that starts at
+  /// `[0, 0]`. The curve does not exist, or breaks at an asymptote or a jump,
+  /// between one stretch and the next, and does not exist before the first or
+  /// after the last where they fall short of the bounds; `[]` means it exists
+  /// nowhere. A single missing point, such as `x = 1` in
+  /// `(x**2 - 1)/(x - 1)`, does not break it.
+  ///
+  /// `points`, from 2 to 2000, are taken evenly, and more are added where the
+  /// curve bends and at the ends of each stretch. Toward an asymptote a stretch
+  /// stops within a five-hundredth of a step from it, so its last values can be
+  /// far larger than the rest: choose the visible heights from the others.
+  ///
+  /// Warning: a gap or an asymptote is found by its values, so one narrower
+  /// than a step, `(upper - lower)/(points - 1)`, can be missed.
+  MathSdkStatus math_sdk_sample(
+    ffi.Pointer<ffi.Char> expression,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Char> lower,
+    ffi.Pointer<ffi.Char> upper,
+    int points,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_sample(
+        expression,
+        variable,
+        lower,
+        upper,
+        points,
+        out_result,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_samplePtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Int,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_sample');
+  late final _math_sdk_sample = _math_sdk_samplePtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          int,
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
         )

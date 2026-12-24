@@ -1574,6 +1574,20 @@ int main()
         numeric("x^5 - 5*x^4 + 10*x^3 - 10*x^2 + 5*x - 1 = 0", "0", "3", "[\"1.0\"]");
         numeric("0.5*x = 1.25", "0", "5", "[\"2.5\"]");
         numeric("gamma(x) = 2", "1", "4", "[\"3.0\"]");
+        numeric("(x - 1)^2 = 0", "-pi", "4", "[\"1.0\"]");
+        numeric("(x - 1)^2 = 0", "-10", "10", "[\"1.0\"]");
+        numeric("x^2 - 2*x + 1 = 0", "-pi", "4", "[\"1.0\"]");
+        numeric("(x - 1)^6 = 0", "-pi", "4", "[\"1.0\"]");
+        numeric("x^2 = 0", "-1", "2.01", "[\"0.0\"]");
+        numeric("x^2 - 0.2*x + 0.01 = 0", "-1", "2.01", "[\"0.1\"]");
+        numeric("abs(x - 1) = 0", "-pi", "4", "[\"1.0\"]");
+        numeric("sin(x) = 1", "0", "10", "[\"1.5707963267949\",\"7.85398163397448\"]");
+        numeric("cos(x) = 1 - x^2/2 + x^4", "-1", "2.01", "[\"0.0\"]");
+        numeric("x^2*(x - 2) = 0", "-pi", "4", "[\"0.0\",\"2.0\"]");
+        numeric("(x - 1)*(x - 1.0001) = 0", "-pi", "4", "[\"1.0\",\"1.0001\"]");
+        numeric("(x - 1)^2 + 1/10^12 = 0", "-pi", "4", "[]");
+        numeric("x^2 = -1/10^12", "-1", "2.01", "[]");
+        numeric("(x - 1)^3/(x - 1) = 0", "-pi", "4", "[]");
     }
     for (const auto &[equation, lower, upper, expected] : std::initializer_list<std::tuple<const char *, const char *, const char *, MathSdkStatus>>{
              {"x = abs(x)", "-1", "1", MATHSDK_STATUS_NOT_IMPLEMENTED},
@@ -1595,6 +1609,124 @@ int main()
             status == expected && value == nullptr && error != nullptr,
             std::string("solve numeric error ") + equation + " [" + lower + ", " + upper + "]: "
                 + (value ? value : (error ? error : "(null)"))
+        );
+        math_sdk_free_string(value);
+        math_sdk_free_string(error);
+    }
+    {
+        using Stretches = std::vector<std::vector<std::pair<double, double>>>;
+        const auto sample = [](const char *expression, const char *lower, const char *upper) {
+            char *value = nullptr;
+            char *error = nullptr;
+            const auto status = math_sdk_sample(expression, "x", lower, upper, 200, &value, &error);
+            check(
+                status == MATHSDK_STATUS_OK && value != nullptr,
+                std::string("sample ") + expression + ": " + (error ? error : "(null)")
+            );
+            Stretches stretches;
+            const char *cursor = value == nullptr ? "" : value;
+            for (int depth = 0; *cursor != '\0';) {
+                if (*cursor == '[') {
+                    if (++depth == 2) {
+                        stretches.emplace_back();
+                    } else if (depth == 3) {
+                        char *end = nullptr;
+                        const double x = std::strtod(cursor + 1, &end);
+                        const double y = std::strtod(end + 1, &end);
+                        stretches.back().push_back({x, y});
+                        cursor = end;
+                        continue;
+                    }
+                } else if (*cursor == ']') {
+                    --depth;
+                }
+                ++cursor;
+            }
+            math_sdk_free_string(value);
+            math_sdk_free_string(error);
+            return stretches;
+        };
+        for (const auto &[expression, lower, upper, count] :
+             std::initializer_list<std::tuple<const char *, const char *, const char *, std::size_t>>{
+                 {"1/x", "-1", "1", 2},
+                 {"1/x", "-1", "2", 2},
+                 {"1/x**2", "-1", "1", 2},
+                 {"1/(x - 0.337)**2", "-1", "1", 2},
+                 {"log(abs(x))", "-1", "1.3", 2},
+                 {"tan(x)", "-2*pi", "2*pi", 5},
+                 {"1/(x**2 - 4)", "-5", "5", 3},
+                 {"(x**2 + 1)/(x - 3)*sin(2*x)", "-6", "6", 2},
+                 {"exp(1/x)", "-1", "1", 2},
+                 {"floor(x)", "-2.5", "2.5", 6},
+                 {"sqrt(x**2 - 1)", "-3", "3", 2},
+                 {"sqrt(x)", "-4", "4", 1},
+                 {"(x**2 - 1)/(x - 1)", "0", "2.01", 1},
+                 {"(x**2 - 1)/(x - 1)", "0", "1.99", 1},
+                 {"(1 - cos(x))/x**2", "-1", "1", 1},
+                 {"sin(x)/x", "-10", "10", 1},
+                 {"x**(1/3)", "-3", "3", 1},
+                 {"x**(2/3)", "-3", "3.1", 1},
+                 {"atan(1000*x)", "-1", "1.3", 1},
+                 {"sin(x)**2 + cos(x)**2", "-3", "3", 1},
+                 {"5", "-3", "3", 1},
+                 {"sqrt(-1 - x**2)", "-3", "3", 0},
+             }) {
+            const auto stretches = sample(expression, lower, upper);
+            bool ordered = true;
+            double last = -1e300;
+            for (const auto &stretch : stretches) {
+                for (const auto &[x, y] : stretch) {
+                    ordered = ordered && x > last && std::isfinite(y);
+                    last = x;
+                }
+            }
+            check(
+                stretches.size() == count && ordered,
+                std::string("sample ") + expression + " has " + std::to_string(stretches.size()) + " stretches"
+            );
+        }
+        const auto root = sample("sqrt(x)", "-3.7", "4");
+        check(
+            !root.empty() && root[0].front() == std::pair{0.0, 0.0} && root[0].back() == std::pair{4.0, 2.0},
+            "sample sqrt(x) starts at the origin"
+        );
+        const auto tangent = sample("tan(x)", "-1", "2");
+        check(
+            tangent.size() == 2 && tangent[0].back().second > 1000 && tangent[1].front().second < -1000,
+            "sample tan(x) follows both branches to the asymptote"
+        );
+        check(sample("sin(20*x)", "-3", "3")[0].size() > 200, "sample adds points where the curve bends");
+    }
+    for (const auto &[expression, lower, upper, points, expected] :
+         std::initializer_list<std::tuple<const char *, const char *, const char *, int, MathSdkStatus>>{
+             {"x", "0", "1", 1, MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"x", "0", "1", 2001, MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"x", "1", "1", 10, MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"x", "0", "oo", 10, MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"x + y", "0", "1", 10, MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"x < 1", "0", "1", 10, MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"", "0", "1", 10, MATHSDK_STATUS_INVALID_ARGUMENT},
+             {"x +", "0", "1", 10, MATHSDK_STATUS_PARSE_ERROR},
+             {"zeta(x)", "2", "4", 10, MATHSDK_STATUS_NOT_IMPLEMENTED},
+         }) {
+        char *value = nullptr;
+        char *error = nullptr;
+        const auto status = math_sdk_sample(expression, "x", lower, upper, points, &value, &error);
+        check(
+            status == expected && value == nullptr && error != nullptr,
+            std::string("sample error ") + expression + ": " + (value ? value : (error ? error : "(null)"))
+        );
+        math_sdk_free_string(value);
+        math_sdk_free_string(error);
+    }
+    for (const auto &[expression, at] : std::initializer_list<std::pair<const char *, const char *>>{
+             {"1/(x - 3)", "3.0"}, {"log(x)", "0.0"}, {"exp(x)", "1000.0"}}) {
+        char *value = nullptr;
+        char *error = nullptr;
+        const auto status = math_sdk_substitute(expression, "x", at, &value, &error);
+        check(
+            status == MATHSDK_STATUS_NOT_IMPLEMENTED && value == nullptr,
+            std::string("substitute without a finite value: ") + (value ? value : "(null)")
         );
         math_sdk_free_string(value);
         math_sdk_free_string(error);
@@ -2063,12 +2195,38 @@ int main()
            "{\"top\":4,\"bottom\":8,\"write\":6,\"borrow\":1},"
            "{\"top\":3,\"bottom\":7,\"write\":5,\"borrow\":1},"
            "{\"top\":8,\"bottom\":4,\"write\":3,\"borrow\":0}]}}");
+        contains("negative difference data", [](char **r, char **s, char **e) {
+            return math_sdk_evaluate_steps("12 - 30", r, s, e);
+        }, "\"data\":{\"columns\":["
+           "{\"top\":0,\"bottom\":2,\"write\":8,\"borrow\":1},"
+           "{\"top\":3,\"bottom\":1,\"write\":1,\"borrow\":0}],\"swapped\":true}");
+        contains("decimal addition data", [](char **r, char **s, char **e) {
+            return math_sdk_evaluate_steps("3.5 + 1.25", r, s, e);
+        }, "\"data\":{\"columns\":["
+           "{\"top\":null,\"bottom\":5,\"write\":5,\"carry\":0},"
+           "{\"top\":5,\"bottom\":2,\"write\":7,\"carry\":0},"
+           "{\"top\":3,\"bottom\":1,\"write\":4,\"carry\":0}],\"decimals\":2}");
+        contains("decimal subtraction data", [](char **r, char **s, char **e) {
+            return math_sdk_evaluate_steps("5 - 1.25", r, s, e);
+        }, "\"data\":{\"columns\":["
+           "{\"top\":null,\"bottom\":5,\"write\":5,\"borrow\":1},"
+           "{\"top\":null,\"bottom\":2,\"write\":7,\"borrow\":1},"
+           "{\"top\":5,\"bottom\":1,\"write\":3,\"borrow\":0}],\"decimals\":2}");
+        contains("negative decimal difference data", [](char **r, char **s, char **e) {
+            return math_sdk_evaluate_steps("0.5 - 10.25", r, s, e);
+        }, "],\"decimals\":2,\"swapped\":true}");
+        contains("decimals that carry into a new column", [](char **r, char **s, char **e) {
+            return math_sdk_evaluate_steps("99.9 + 0.1", r, s, e);
+        }, "{\"top\":9,\"bottom\":null,\"write\":0,\"carry\":1}],\"decimals\":1}");
+        contains("decimals that cancel", [](char **r, char **s, char **e) {
+            return math_sdk_evaluate_steps("0.5 - 0.5", r, s, e);
+        }, "\"decimals\":1}");
         char *value = nullptr;
         char *steps = nullptr;
         char *error = nullptr;
-        math_sdk_evaluate_steps("3 - 8", &value, &steps, &error);
-        const std::string negative = steps == nullptr ? "" : steps;
-        check(negative.find("columns") == std::string::npos, "a negative difference has no columns: " + negative);
+        math_sdk_evaluate_steps("123456789012.5 + 0.0625", &value, &steps, &error);
+        const std::string rounded = steps == nullptr ? "" : steps;
+        check(rounded.find("columns") == std::string::npos, "a rounded sum has no columns: " + rounded);
         math_sdk_free_string(value);
         math_sdk_free_string(steps);
         math_sdk_free_string(error);
