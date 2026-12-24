@@ -2,6 +2,13 @@
 
 All notable changes to MathSDK are documented in this file.
 
+## [0.7.1] - 2026-12-24
+
+### Fixed
+
+- The Android libraries are aligned to 16 KB pages, which Google Play requires
+  of 64-bit apps. Earlier releases were aligned to 4 KB.
+
 ## [0.7.0] - 2026-12-23
 
 ### Added

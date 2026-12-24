@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1
+
+### Fixed
+
+- The Android libraries are aligned to 16 KB pages, which Google Play requires
+  of 64-bit apps. Earlier releases were aligned to 4 KB.
+
 ## 0.7.0
 
 - **New `sampleCurve`** (raw call `sample`): the points of a curve ready to

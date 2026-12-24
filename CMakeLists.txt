@@ -116,6 +116,10 @@ endif()
 if(UNIX AND NOT APPLE)
   target_link_options(mathsdk PRIVATE "LINKER:--exclude-libs,ALL")
 endif()
+if(ANDROID)
+  # Google Play requires 16 KB pages; NDKs before r28 link with 4 KB ones.
+  target_link_options(mathsdk PRIVATE "LINKER:-z,max-page-size=16384")
+endif()
 set_target_properties(mathsdk PROPERTIES
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN YES

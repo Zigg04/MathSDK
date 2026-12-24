@@ -121,6 +121,8 @@ jobs:
           for sym in math_sdk_version math_sdk_evaluate math_sdk_free_string; do
             "$bin/llvm-nm" --defined-only --extern-only --dynamic "$out" | grep -q " $sym$" || { echo "missing export: $sym" >&2; exit 1; }
           done
+          # Google Play rejects 64-bit libraries with segments below 16 KB.
+          "$bin/llvm-readelf" --program-headers --wide "$out" | awk '$1 == "LOAD" && $NF != "0x4000" { print "not 16 KB aligned: " $0; bad = 1 } END { exit bad }' >&2
           ls -l "$out"
 
       - name: Record the checksum
