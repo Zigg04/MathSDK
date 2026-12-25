@@ -84,6 +84,9 @@ target_sources(mathsdk PRIVATE
   native/src/expression_steps.cpp
   native/src/calculus_steps.cpp
   native/src/algebra_steps.cpp
+  native/src/asymptotics.cpp
+  native/src/integral_rules.cpp
+  native/src/partial_fractions.cpp
   native/src/symbolic_integral.cpp
   native/src/precise_value.cpp
   native/src/sampling.cpp

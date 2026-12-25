@@ -353,7 +353,7 @@ void reciprocal_substitution(
     trace.add("reciprocal_substitution", x->get_name() + " = " + str(approach), str(shifted), true);
 
     constexpr unsigned precision = 12;
-    const auto series = SymEngine::UnivariateSeries::series(shifted, t->get_name(), precision);
+    const auto series = series_at_zero(shifted, t, precision);
     const auto expansion = series_text(series, t, precision);
     trace.add("series_expansion", str(shifted), expansion, true);
     trace.add("leading_term", expansion, result, true);
@@ -435,7 +435,7 @@ void trace_limit(
     );
 
     constexpr unsigned precision = 12;
-    const auto series = SymEngine::UnivariateSeries::series(shifted, h->get_name(), precision);
+    const auto series = series_at_zero(shifted, h, precision);
     const auto expansion = series_text(series, h, precision);
     trace.add("series_expansion", str(shifted), expansion, true);
     trace.add("leading_term", expansion, result, true);

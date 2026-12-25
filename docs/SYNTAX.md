@@ -64,7 +64,10 @@ always written in the canonical form described below, never as typed.
 | System (`math_sdk_solve_linear_system*`) | Equations separated by `;`, variables by `,`: `2*x + y = 5; x - y = 1` with `x,y`. |
 | Number (`math_sdk_prime_factors*`) | An integer from `1` to `10**12`, such as `360` or `2**10`. |
 | Matrix (`math_sdk_matrix_op*`) | `rows;cols;v0,v1,...` in row-major order: `2;2;1,2,3,4`. |
-| Limit `direction` | `-1` from the left, `0` both sides, `1` from the right. |
+| Polynomials (`math_sdk_divide_polynomials*`) | `dividend` and `divisor`, polynomials in `variable` of degree at most `64`, without decimals: `x**3 - 2*x**2 + 4` by `x**2 + 1`. |
+| Limit `target` | An expression, `oo` or `-oo`. |
+| Limit `direction` | `-1` from the left, `0` both sides, `1` from the right; ignored at `oo` and `-oo`. |
+| Integral bounds | Both or neither. Each is an expression, `oo` or `-oo`. |
 
 ## Results
 
@@ -79,12 +82,13 @@ always written in the canonical form described below, never as typed.
 | `solve_trigonometric` | A JSON array of families `x = value + k*period`, by increasing `value` in `[0, period)`: `[{"value":"(1/6)*pi","period":"2*pi"},{"value":"(5/6)*pi","period":"2*pi"}]`, or `[]`. Families half a period apart are merged, so `sin(x) = 0` is `[{"value":"0","period":"pi"}]`. |
 | `evaluate_digits` | A decimal with at most `digits` significant digits and no trailing zeros: `0.125`, `2.302585092994045684` for `log(10)` at 20, `1.606938044e+60` for `2**200` at 10. |
 | `solve_linear_system` | A JSON object, `{"x":"2","y":"1"}`. With infinitely many solutions each free variable maps to itself: `{"x":"-y + 1","y":"y"}`. |
-| `limit` | An expression, `oo` or `-oo`. |
-| `integral` | `F + C` when indefinite, a value when definite. Bounds may come in either order. A definite integral across a pole, or where the integrand is not real, is `MATHSDK_STATUS_DOMAIN_ERROR`. The antiderivative of `1/u` is `log(abs(u))`, without `abs` when `u` is always positive: `log(abs(x)) + C`, `(1/2)*log(x**2 + 1) + C`. |
+| `limit` | An expression, `oo` or `-oo`. When the two sides differ or the function keeps oscillating, as `sin(x)` at `oo`, it is `MATHSDK_STATUS_DOMAIN_ERROR`. |
+| `integral` | `F + C` when indefinite, a value when definite. Bounds may come in either order. A definite integral that diverges or runs where the integrand is not real is `MATHSDK_STATUS_DOMAIN_ERROR`; only the first has [steps](#an-integral-that-diverges). The antiderivative of `1/u` is `log(abs(u))`, without `abs` when `u` is always positive: `log(abs(x)) + C`, `(1/2)*log(x**2 + 1) + C`. |
 | `series` | Terms in increasing powers of `x - a`, then the remainder: `1 + x + (1/2)*x**2 + O(x**3)`, `exp(2) + exp(2)*(x - 2) + O((x - 2)**2)`. |
 | `matrix_op` | A matrix as `rows;cols;values`, or a value for `determinant`. |
 | `ode_solve_separable` | `G(y) = F(x) + C`, such as `log(abs(y)) = (1/2)*x**2 + C`. |
 | `prime_factors` | A JSON array of primes in increasing order with their exponents, `[{"prime":"2","exponent":3},{"prime":"3","exponent":2}]`; `[]` for `1`. |
+| `divide_polynomials` | A JSON object, `{"quotient":"x - 1","remainder":"1"}` for `x**2` by `x + 1`. |
 | `equivalent` | `{"equivalent": true, "differ_at": ["1"]}`; see the header for what it compares. |
 
 Results are written in one canonical form:
@@ -126,7 +130,11 @@ expression, or one of these forms.
 | Empty set | `EmptySet` | `contradiction`. |
 | Derivative | `Derivative(x**2, x)` | Derivative rules. |
 | Integral | `Integral(x**2, x)`, `Integral(x**2, x, 0, 1)` | Integral rules. |
+| Change of variable | `u = 6*x + 1` before, `(1/6)*Integral(atan(u), u)` after | `change_variable`. The next steps are in `u`. |
+| Integral that comes back | `exp(x)*sin(x) - exp(x)*cos(x) - Integral(exp(x)*sin(x), x)` | `cyclic_by_parts`. |
+| Unknown coefficients | `A/x + B/(x + 1)`, `A = 1, B = -1` | Partial fractions. The letters skip `C`, `E`, `I` and those of the integrand. |
 | Limit | `Limit(sin(x)/x, x, 0)` | Limit rules. |
+| No value | `Diverges`, `DoesNotExist` | `integral_diverges`, and a limit of an antiderivative that keeps oscillating. |
 | Indeterminate form | `0/0` | `indeterminate_form`. |
 | Series remainder | `1/2 + (1/6)*h + O(h**2)` | `series_expansion`. |
 | Matrix | `Matrix([[1, 2], [3, 4]])`, `det(M)`, `adj(M)`, `transpose(M)` | Matrix and system steps. |
@@ -152,6 +160,38 @@ differently there than in the step's own `before`, which is canonical:
 A display string shows the work as a student writes it, so it is not always
 canonical (`2*x + 3 - 3 = 11 - 3`, `sqrt(36*2)`, `(-5)**2 - 4*1*6`) and not
 always valid input for `math_sdk_evaluate` (equations, lists, `0/0`).
+
+### An integral that diverges
+
+`math_sdk_integral_steps` returns `MATHSDK_STATUS_DOMAIN_ERROR` and still
+writes `out_steps` when the integral diverges. When the integrand is not real
+on part of the interval, as `sqrt(x)` from `-1` to `1`, the status is the same
+and `out_steps` is null. These are the steps of `(x + 1)/(2*x - 6)` from `6`
+to `2`, without the ones of the antiderivative:
+
+```json
+{"rule": "singular_point", "before": "2*x - 6 = 0", "after": "x = 3",
+ "data": {"point": "3", "position": "inside"}}
+{"rule": "limit_at_singular_point",
+ "before": "Limit((1/2)*x + 2*log(abs(2*x - 6)), x, 3)", "after": "-oo",
+ "data": {"point": "3", "direction": 1, "value": "-oo"}}
+{"rule": "integral_diverges",
+ "before": "Integral((x + 1)/(2*x - 6), x, 6, 2)", "after": "Diverges",
+ "data": {"point": "3", "position": "inside"}}
+```
+
+| Rule | When | `data` |
+| --- | --- | --- |
+| `singular_point` | A finite point where a denominator, or the argument of a logarithm, is zero. | `point` and `position`: `inside`, `lower_bound` or `upper_bound`, by the bounds as they were typed. |
+| `limit_at_singular_point`, `limit_at_lower_bound`, `limit_at_upper_bound` | The antiderivative is known, and so is its limit. One side is enough. | `point`; `direction`, `-1` from the left, `1` from the right and `0` at `oo` or `-oo`; `value`, `oo` or `-oo`, or `null` when the limit does not exist. |
+| `integral_diverges` | Always, the last one. | `point` and `position`. `point` may be `oo` or `-oo`. |
+
+`point` is exact, such as `sqrt(2)` or `(1/2)*pi`. It is a decimal when the
+exact root needs complex numbers, as `0.347296355333861` for
+`x**3 - 3*x + 1`.
+
+An integral that converges can also have `limit_at_lower_bound` and
+`limit_at_upper_bound`, with the same `data` and a finite `value`.
 
 ## Not representable yet
 

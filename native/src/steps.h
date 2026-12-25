@@ -14,6 +14,7 @@
 
 #include <symengine/basic.h>
 #include <symengine/matrix.h>
+#include <symengine/series_generic.h>
 #include <symengine/sets.h>
 #include <symengine/symbol.h>
 
@@ -51,6 +52,7 @@ public:
     void set_data(std::size_t step, boost::json::object data);
     void set_context(std::size_t step, boost::json::object context);
     void append(const StepTrace &other);
+    void truncate(std::size_t size);
     void clear();
     bool empty() const;
     std::size_t size() const;
@@ -71,8 +73,12 @@ private:
 
 Expr parse(const std::string &text);
 Expr substitute_real(const Expr &expr, const SymEngine::map_basic_basic &values);
+Expr in_school_form(const Expr &expr);
+Expr with_expanded_arguments(const Expr &expr);
 std::string str(const Expr &expr);
 std::vector<Expr> printed_terms(const Expr &sum);
+// 2*(a + b) as 2*a + 2*b, which SymEngine leaves as a product.
+Expr distributed(const Expr &number, const Expr &sum);
 std::string digits_of(const Expr &expr, unsigned digits);
 std::optional<std::string> polished_root(const Expr &f, const Var &x, double lo, double hi);
 std::vector<std::string> roots_in_dip(const Expr &f, const Var &x, double lo, double hi);
@@ -82,6 +88,9 @@ std::string canonical(const std::string &expression);
 bool same_text(const std::string &a, const std::string &b);
 bool equivalent(const Expr &a, const Expr &b);
 bool is_finite_value(const Expr &value);
+// The expansion of f around x = 0, without the stack overflow of SymEngine for
+// abs(x + sqrt(2)).
+SymEngine::RCP<const SymEngine::UnivariateSeries> series_at_zero(const Expr &f, const Var &x, unsigned precision);
 bool is_atom(const std::string &text);
 std::string wrap(const std::string &text);
 std::string replace_symbol(
@@ -120,6 +129,16 @@ void trace_series(
     StepTrace &trace
 );
 
+// Where `f` goes as `x` approaches `target`, a number from the side of
+// `direction` or an infinity. `value` is only set for `limit`, and may be oo.
+struct EndBehavior
+{
+    enum Kind { limit, oscillates, unknown } kind;
+    Expr value;
+};
+
+EndBehavior behavior_toward(const Expr &f, const Var &x, const Expr &target, int direction);
+
 std::vector<Expr> typed_denominators(const std::string &text);
 void sort_values(std::vector<Expr> &values);
 bool excluded_values(const Expr &expr, const std::string &typed, const Var &x, std::vector<Expr> &values);
@@ -128,6 +147,10 @@ std::vector<Expr> polynomial_roots(const Expr &poly, const Var &x);
 bool real_root(const Expr &root, double &value);
 std::vector<Expr> real_roots(const Expr &poly, const Var &x);
 
+Expr exponential_of(const Expr &exponent);
+bool is_hyperbolic(const SymEngine::Basic &function);
+// (exp(x) + exp(-x))/2 for cosh(x), and so on.
+Expr in_exponentials(const SymEngine::OneArgFunction &function);
 bool exponential_roots(
     const std::string &equation,
     const Expr &zero_form,
@@ -198,6 +221,50 @@ int polynomial_degree(const Expr &poly, const Var &x);
 std::vector<Expr> distinct_roots(const std::vector<Expr> &roots);
 std::string ordered(const Expr &expr, const Var &x);
 Expr divide_by_root(const Expr &poly, const Var &x, const Expr &root);
+
+// `data` lays the long division out in columns; see math_sdk_divide_polynomials.
+struct PolynomialDivision
+{
+    Expr quotient;
+    Expr remainder;
+    boost::json::object data;
+};
+
+// Throws NotImplementedError outside exact polynomials in `x` of degree 64 or
+// less, and DivisionByZeroError for a zero divisor.
+PolynomialDivision divide_polynomials(const Expr &dividend, const Expr &divisor, const Var &x, StepTrace *trace);
+Expr expand_polynomial(const Expr &poly, const Var &x);
+
+// Indexed by power, with a nonzero last entry; empty for 0.
+std::vector<Expr> coefficients_of(const Expr &poly, const Var &x);
+Expr polynomial_from(const std::vector<Expr> &coefficients, const Var &x);
+bool small_integer(const Expr &value, long long &out);
+std::vector<long long> divisors(long long n);
+// Null when no rational root is found.
+Expr rational_root(const Expr &poly, const Var &x, const std::vector<Expr> &coefficients);
+
+// constant * base**exponent * ..., where every base is linear, or a quadratic
+// without rational roots. One with parameters has to be linear as typed.
+struct Factorization
+{
+    struct Factor {
+        Expr base;
+        int exponent;
+    };
+    Expr constant;
+    std::vector<Factor> factors;
+
+    Expr product() const;
+    std::string str(const Var &x) const;
+};
+
+// Empty when a factor of degree 3 or more has no rational root and no
+// quadratic factor, such as x**4 + 1.
+std::optional<Factorization> factorization(const Expr &poly, const Var &x);
+
+// numerator/denominator as a sum with one base in each denominator, for two or
+// more factors and a numerator of lower degree. Throws NotImplementedError.
+Expr partial_fractions(const Expr &numerator, const Factorization &denominator, const Var &x, StepTrace *trace);
 
 // Finds every root of a polynomial with rational coefficients by testing
 // rational candidates and dividing them out down to a quadratic. False when

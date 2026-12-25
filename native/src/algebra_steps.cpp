@@ -232,6 +232,8 @@ std::vector<Expr> quadratic_roots(
     return roots;
 }
 
+} // namespace
+
 bool small_integer(const Expr &value, long long &out)
 {
     if (!SymEngine::is_a<SymEngine::Integer>(*value)) {
@@ -260,7 +262,7 @@ std::vector<long long> divisors(long long n)
     return out;
 }
 
-bool is_root(const Expr &poly, const Var &x, const Expr &candidate)
+static bool is_root(const Expr &poly, const Var &x, const Expr &candidate)
 {
     const SymEngine::map_basic_basic at{{x, candidate}};
     return eq(*SymEngine::expand(SymEngine::subs(poly, at)), *SymEngine::zero);
@@ -310,8 +312,6 @@ Expr rational_root(const Expr &poly, const Var &x, const std::vector<Expr> &coef
     }
     return Expr();
 }
-
-} // namespace
 
 Expr divide_by_root(const Expr &poly, const Var &x, const Expr &root)
 {
@@ -524,6 +524,10 @@ bool factor_polynomial_roots(
                 ordered(next, x),
                 true
             );
+            trace->set_data(
+                trace->size() - 1,
+                divide_polynomials(current, SymEngine::sub(x, root), x, nullptr).data
+            );
         }
         found.push_back(root);
         current = next;
@@ -545,6 +549,179 @@ bool factor_polynomial_roots(
     found.insert(found.end(), rest.begin(), rest.end());
     roots = distinct_roots(found);
     return true;
+}
+
+namespace
+{
+
+// Read off the structure, so (x + 1)**100000 is turned down before anything
+// expands it.
+double degree_bound(const Expr &poly, const Var &x)
+{
+    if (eq(*poly, *x)) {
+        return 1;
+    }
+    double bound = 0;
+    if (SymEngine::is_a<SymEngine::Pow>(*poly)) {
+        const auto &power = SymEngine::down_cast<const SymEngine::Pow &>(*poly);
+        const auto base = degree_bound(power.get_base(), x);
+        return base == 0 ? 0 : base * SymEngine::eval_double(*power.get_exp());
+    }
+    for (const auto &arg : poly->get_args()) {
+        const auto inner = degree_bound(arg, x);
+        bound = SymEngine::is_a<SymEngine::Mul>(*poly) ? bound + inner : std::max(bound, inner);
+    }
+    return bound;
+}
+
+bool has_decimal(const Expr &expr)
+{
+    if (SymEngine::is_a_Number(*expr)) {
+        return !SymEngine::down_cast<const SymEngine::Number &>(*expr).is_exact();
+    }
+    const auto args = expr->get_args();
+    return std::any_of(args.begin(), args.end(), has_decimal);
+}
+
+} // namespace
+
+std::vector<Expr> coefficients_of(const Expr &poly, const Var &x)
+{
+    const auto expanded = expand_polynomial(poly, x);
+    std::vector<Expr> coefficients;
+    if (!eq(*expanded, *SymEngine::zero)) {
+        for (int power = 0; power <= polynomial_degree(expanded, x); ++power) {
+            coefficients.push_back(coefficient_of(expanded, x, power));
+        }
+    }
+    return coefficients;
+}
+
+Expr polynomial_from(const std::vector<Expr> &coefficients, const Var &x)
+{
+    Expr sum = SymEngine::zero;
+    for (std::size_t power = 0; power < coefficients.size(); ++power) {
+        sum = SymEngine::add(
+            sum,
+            SymEngine::mul(coefficients[power], SymEngine::pow(x, SymEngine::integer(static_cast<long>(power))))
+        );
+    }
+    return sum;
+}
+
+namespace
+{
+
+// One entry per power, highest first; null above the polynomial and below
+// `lowest`, where long division writes nothing.
+boost::json::array coefficient_row(const std::vector<Expr> &coefficients, std::size_t width, std::size_t lowest)
+{
+    boost::json::array row;
+    for (auto power = width; power-- > 0;) {
+        if (power < coefficients.size() && power >= lowest) {
+            row.push_back(boost::json::value(str(coefficients[power])));
+        } else if (power == 0 && coefficients.empty()) {
+            row.push_back(boost::json::value("0"));
+        } else {
+            row.push_back(nullptr);
+        }
+    }
+    return row;
+}
+
+std::string division_str(const std::string &quotient, const std::string &remainder, const std::string &divisor)
+{
+    if (remainder == "0") {
+        return quotient;
+    }
+    const bool negative = remainder[0] == '-' && remainder.find(' ') == std::string::npos;
+    return quotient + (negative ? " - " + wrap(remainder.substr(1)) : " + " + wrap(remainder)) + "/" + wrap(divisor);
+}
+
+} // namespace
+
+Expr expand_polynomial(const Expr &poly, const Var &x)
+{
+    if (!SymEngine::is_polynomial(*poly, SymEngine::set_basic{x})) {
+        throw SymEngine::NotImplementedError("Only polynomials can be divided");
+    }
+    if (degree_bound(poly, x) > 64) {
+        throw SymEngine::NotImplementedError("Polynomials of degree above 64 are not divided");
+    }
+    return SymEngine::expand(poly);
+}
+
+PolynomialDivision divide_polynomials(const Expr &dividend, const Expr &divisor, const Var &x, StepTrace *trace)
+{
+    if (has_decimal(dividend) || has_decimal(divisor)) {
+        throw SymEngine::NotImplementedError("Decimal coefficients are approximate: write 1/2 instead of 0.5");
+    }
+    auto rest = coefficients_of(dividend, x);
+    const auto by = coefficients_of(divisor, x);
+    if (by.empty()) {
+        throw SymEngine::DivisionByZeroError("Division by zero");
+    }
+    if (SymEngine::is_a<SymEngine::Add>(*by.back())) {
+        throw SymEngine::NotImplementedError("The leading coefficient of the divisor must be a single term");
+    }
+
+    const auto shown = [&](const std::vector<Expr> &coefficients) {
+        return ordered(polynomial_from(coefficients, x), x);
+    };
+    const auto leading = [&](const std::vector<Expr> &coefficients) {
+        auto term = std::vector<Expr>(coefficients.size(), SymEngine::zero);
+        term.back() = coefficients.back();
+        return shown(term);
+    };
+    const auto width = rest.size();
+    const auto dividend_text = shown(rest);
+    const auto divisor_text = shown(by);
+    PolynomialDivision division;
+    division.data["dividend"] = coefficient_row(rest, std::max<std::size_t>(width, 1), 0);
+    division.data["divisor"] = coefficient_row(by, by.size(), 0);
+
+    std::vector<Expr> quotient(width < by.size() ? 0 : width - by.size() + 1, SymEngine::zero);
+    boost::json::array rounds;
+    while (rest.size() >= by.size()) {
+        const auto power = rest.size() - by.size();
+        std::vector<Expr> term(power + 1, SymEngine::zero);
+        term[power] = quotient[power] = SymEngine::expand(SymEngine::div(rest.back(), by.back()));
+        std::vector<Expr> product(power, SymEngine::zero);
+        for (const auto &coefficient : by) {
+            product.push_back(SymEngine::expand(SymEngine::mul(term[power], coefficient)));
+        }
+        const std::vector<Expr> before = rest;
+        rest.pop_back();
+        for (std::size_t i = 0; i < rest.size(); ++i) {
+            rest[i] = SymEngine::expand(SymEngine::sub(rest[i], product[i]));
+        }
+        while (!rest.empty() && eq(*rest.back(), *SymEngine::zero)) {
+            rest.pop_back();
+        }
+        if (trace != nullptr) {
+            trace->add("divide_leading_terms", wrap(leading(before)) + "/" + wrap(leading(by)), shown(term), true);
+            trace->add("multiply_by_divisor", wrap(shown(term)) + "*" + wrap(divisor_text), shown(product), true);
+            trace->add("subtract_product", shown(before) + " - " + wrap(shown(product)), shown(rest), true);
+        }
+        rounds.push_back({
+            {"product", coefficient_row(product, width, power)},
+            {"rest", coefficient_row(rest, width, 0)},
+        });
+    }
+    division.data["quotient"] = coefficient_row(quotient, std::max<std::size_t>(quotient.size(), 1), 0);
+    division.data["rounds"] = std::move(rounds);
+    division.quotient = polynomial_from(quotient, x);
+    division.remainder = polynomial_from(rest, x);
+    if (trace != nullptr && !quotient.empty()) {
+        trace->add(
+            "polynomial_division",
+            wrap(dividend_text) + "/" + wrap(divisor_text),
+            division_str(shown(quotient), shown(rest), divisor_text),
+            true
+        );
+        trace->set_data(trace->size() - 1, division.data);
+    }
+    return division;
 }
 
 void check_roots(
@@ -612,14 +789,16 @@ std::vector<Expr> polynomial_roots(const Expr &poly, const Var &x)
 bool real_root(const Expr &root, double &value)
 {
     const auto approx = SymEngine::eval_complex_double(*root);
-    const bool numerically_real = std::abs(approx.imag()) <= 1e-12 * (1 + std::abs(approx.real()));
-    if (!is_real(root)) {
-        if (numerically_real) {
-            throw SymEngine::NotImplementedError(
-                "a real root is only known through complex radicals; math_sdk_solve_numeric finds it as a decimal"
-            );
-        }
+    // The radicals of a quartic cancel out: a real root of
+    // x**4 - x**3 + 5*x**2 + 3*x - 3 comes with an imaginary part of 2e-11.
+    const bool numerically_real = std::abs(approx.imag()) <= 1e-6 * (1 + std::abs(approx.real()));
+    if (!numerically_real) {
         return false;
+    }
+    if (!is_real(root) || !std::isfinite(SymEngine::eval_double(*root))) {
+        throw SymEngine::NotImplementedError(
+            "a real root is only known through complex radicals; math_sdk_solve_numeric finds it as a decimal"
+        );
     }
     value = approx.real();
     return true;

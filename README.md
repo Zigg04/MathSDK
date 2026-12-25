@@ -19,6 +19,7 @@ answer.
 - Derivatives of any order, one- or two-sided limits, indefinite and definite
   integrals, Taylor/Laurent series
 - Single-variable equations and linear systems
+- Long division of polynomials
 - Determinant, inverse, transpose, addition and multiplication of dense
   matrices
 - Separable first-order ODEs
@@ -90,14 +91,15 @@ opened through the platform's own dynamic-library APIs (e.g. Dart's
 | `math_sdk_solve_inequality` | Polynomial and rational inequalities with `<`, `<=`, `>` or `>=`, as a JSON array of intervals with exact bounds. |
 | `math_sdk_solve_trigonometric` | General solution of an equation in one of `sin`, `cos` or `tan` of `a*x + b`, as families `value + k*period`. |
 | `math_sdk_solve_linear_system` | Linear systems by Cramer's rule; with rational coefficients, also those without a unique solution, by Gauss-Jordan elimination (each free variable maps to itself; an inconsistent system is `MATHSDK_STATUS_DOMAIN_ERROR`). |
-| `math_sdk_limit` | Limit of an expression at a point, one- or two-sided, via series expansion. |
-| `math_sdk_integral` | Indefinite or definite integral over a fixed rule table (power rule, exp/log, trig, arctangent, linearity, linear-argument substitution), verified by differentiating the result back. A definite value is also checked by numerical integration; across a pole or where the integrand is not real it is `MATHSDK_STATUS_DOMAIN_ERROR`. |
+| `math_sdk_limit` | Limit of an expression at a point, one- or two-sided, or at an infinity, by series expansion and by comparing how fast each part grows. |
+| `math_sdk_integral` | Indefinite or definite integral over a fixed rule table (powers, exp/log, trigonometric, hyperbolic and inverse functions, roots of quadratics, substitution, integration by parts, polynomial division, partial fractions), verified by differentiating the result back. A definite value is also checked by numerical integration. Bounds may be `oo` or `-oo`; an integral that diverges or runs where the integrand is not real is `MATHSDK_STATUS_DOMAIN_ERROR`, and its `_steps` variant explains why it diverges. |
 | `math_sdk_series` | Taylor/Laurent expansion of an expression around a point. |
 | `math_sdk_matrix_op` | Determinant, inverse, transpose, addition, multiplication on dense matrices. |
 | `math_sdk_ode_solve_separable` | Closed-form solution of a separable first-order ODE. |
 | `math_sdk_prime_factors` | Prime factorization of an integer from 1 to 10¹². |
+| `math_sdk_divide_polynomials` | Quotient and remainder of two polynomials, with the layout of the long division in the steps. |
 | `math_sdk_solve_linear_system_method_steps` | The steps of a system of two equations in two variables by `elimination` or `substitution`, instead of Cramer's rule. |
-| `math_sdk_*_steps` | A step-by-step variant of each of these operations (`substitute`, `derivative`, `solve`, `solve_linear_system`, `solve_inequality`, `solve_trigonometric`, `limit`, `integral`, `series`, `matrix_op`, `ode_solve_separable`, `prime_factors`) that returns the same result plus a JSON array of `{before, after, rule}` steps. |
+| `math_sdk_*_steps` | A step-by-step variant of each of these operations (`substitute`, `derivative`, `solve`, `solve_linear_system`, `solve_inequality`, `solve_trigonometric`, `limit`, `integral`, `series`, `matrix_op`, `ode_solve_separable`, `prime_factors`, `divide_polynomials`) that returns the same result plus a JSON array of `{before, after, rule}` steps. |
 | `math_sdk_equivalent` | Whether two expressions take the same value where both are defined, and the values where only one of them is defined. |
 | `math_sdk_free_string` | Releases a string returned by any of the above. |
 

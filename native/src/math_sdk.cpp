@@ -135,7 +135,8 @@ void explain(
 }
 
 // Runs `compute` with a fresh trace and returns that trace in `out_steps`
-// alongside the result `compute` wrote.
+// alongside the result `compute` wrote. A computation that fails but leaves
+// steps, as an integral that diverges does, returns them with its error.
 template <class Compute>
 MathSdkStatus with_steps(
     char **out_result,
@@ -153,6 +154,9 @@ MathSdkStatus with_steps(
         StepTrace trace;
         const auto status = compute(&trace);
         if (status != MATHSDK_STATUS_OK) {
+            if (status == MATHSDK_STATUS_DOMAIN_ERROR && !trace.empty()) {
+                *out_steps = copy_string(trace.to_json().c_str());
+            }
             return status;
         }
         const auto json = trace.to_json();
@@ -878,7 +882,10 @@ bool limit_confirmed_numerically(
     const SymEngine::RCP<const SymEngine::Symbol> &x,
     const SymEngine::RCP<const SymEngine::Basic> &target,
     int direction,
-    const SymEngine::RCP<const SymEngine::Basic> &limit
+    const SymEngine::RCP<const SymEngine::Basic> &limit,
+    bool slow = false,
+    double reach = 100.0,
+    double ratio = 10.0
 )
 {
     const auto parameters = sample_parameters(f, x, target);
@@ -891,12 +898,12 @@ bool limit_confirmed_numerically(
     std::vector<std::vector<double>> sides;
     if (SymEngine::is_a_sub<SymEngine::Infty>(*target)) {
         const double sign = SymEngine::down_cast<const SymEngine::Infty &>(*target).is_positive() ? 1.0 : -1.0;
-        sides.push_back({sign * 1e2, sign * 1e3, sign * 1e4});
+        sides.push_back({sign * reach, sign * reach * ratio, sign * reach * ratio * ratio});
     } else {
         const auto a = SymEngine::eval_double(*SymEngine::subs(target, parameters));
         for (const double side : {1.0, -1.0}) {
             if (direction == 0 || direction == side) {
-                sides.push_back({a + side * 1e-2, a + side * 1e-3, a + side * 1e-4});
+                sides.push_back({a + side / reach, a + side / (reach * ratio), a + side / (reach * ratio * ratio)});
             }
         }
     }
@@ -907,18 +914,25 @@ bool limit_confirmed_numerically(
             std::vector<double> values;
             for (const auto point : points) {
                 values.push_back(value_at(f, point));
-                if (!std::isfinite(values.back())) {
+                if (std::isnan(values.back()) || (!std::isfinite(values.back()) && !(slow && infinite))) {
                     return false;
                 }
             }
             if (infinite) {
                 const double sign = SymEngine::down_cast<const SymEngine::Infty &>(*limit).is_positive() ? 1.0 : -1.0;
+                // 100 + log(x) is still positive near 0, but it falls as
+                // much at each step.
+                const auto step = [&](std::size_t i) { return (values[i] - values[i - 1]) * sign; };
+                const bool steady = slow && step(1) > 0 && step(2) >= 0.5 * step(1);
                 for (std::size_t i = 0; i < values.size(); ++i) {
-                    if (values[i] * sign <= 0 || (i > 0 && std::abs(values[i]) <= std::abs(values[i - 1]))) {
+                    if (slow && std::isinf(values[i]) && values[i] * sign > 0) {
+                        continue;
+                    }
+                    if ((values[i] * sign <= 0 && !steady) || (i > 0 && !(step(i) > 0))) {
                         return false;
                     }
                 }
-                if (std::abs(values.back()) < 10 * std::abs(values.front())) {
+                if (!slow && std::abs(values.back()) < 10 * std::abs(values.front())) {
                     return false;
                 }
                 continue;
@@ -929,7 +943,9 @@ bool limit_confirmed_numerically(
                     return false;
                 }
             }
-            if (std::abs(values.back() - expected) > 0.05 * std::max(1.0, std::abs(expected))) {
+            const auto distance = std::abs(values.back() - expected);
+            if (distance > 0.05 * std::max(1.0, std::abs(expected))
+                && !(slow && distance < 0.75 * std::abs(values.front() - expected))) {
                 return false;
             }
         }
@@ -939,7 +955,23 @@ bool limit_confirmed_numerically(
     return true;
 }
 
-MathSdkStatus compute_limit(
+// The check for a limit found by comparing growth, which can come as slowly
+// as that of log(x), or so fast that exp(x)/(exp(x) + 1) overflows at 1000.
+bool growth_confirmed_numerically(
+    const mathsdk::Expr &f,
+    const mathsdk::Var &x,
+    const mathsdk::Expr &target,
+    int direction,
+    const mathsdk::Expr &limit
+)
+{
+    return limit_confirmed_numerically(f, x, target, direction, limit, true)
+        || limit_confirmed_numerically(f, x, target, direction, limit, true, 10.0, 3.0)
+        || (SymEngine::is_a_sub<SymEngine::Infty>(*limit)
+            && limit_confirmed_numerically(f, x, target, direction, limit, true, 1e6, 100.0));
+}
+
+MathSdkStatus limit_by_series(
     const char *expression,
     const char *variable,
     const char *target,
@@ -1042,7 +1074,7 @@ MathSdkStatus compute_limit(
         const auto shifted = SymEngine::subs(parsed_expr, shift);
 
         constexpr unsigned prec = 12;
-        const auto series = SymEngine::UnivariateSeries::series(shifted, h->get_name(), prec);
+        const auto series = mathsdk::series_at_zero(shifted, h, prec);
 
         int min_order = 0;
         for (const auto &term : series->as_dict()) {
@@ -1114,6 +1146,79 @@ MathSdkStatus compute_limit(
     }
 }
 
+// The series cannot expand log, exp or a root around a point where they are
+// not analytic, so what it leaves open is settled by comparing growth.
+MathSdkStatus compute_limit(
+    const char *expression,
+    const char *variable,
+    const char *target,
+    int direction,
+    char **out_result,
+    char **out_error,
+    StepTrace *trace
+) noexcept
+{
+    const auto status = limit_by_series(expression, variable, target, direction, out_result, out_error, trace);
+    if (status != MATHSDK_STATUS_NOT_IMPLEMENTED) {
+        return status;
+    }
+    try {
+        using mathsdk::EndBehavior;
+        const auto f = mathsdk::parse(expression);
+        const auto x = SymEngine::rcp_static_cast<const SymEngine::Symbol>(mathsdk::parse(variable));
+        const auto point = mathsdk::parse(target);
+        std::vector<int> sides{direction};
+        if (SymEngine::is_a_sub<SymEngine::Infty>(*point)) {
+            sides = {1};
+        } else if (direction == 0) {
+            sides = {-1, 1};
+        }
+        std::vector<EndBehavior> found;
+        for (const auto side : sides) {
+            found.push_back(mathsdk::behavior_toward(f, x, point, side));
+            const auto &last = found.back();
+            if (last.kind == EndBehavior::unknown
+                || (last.kind == EndBehavior::limit && !growth_confirmed_numerically(f, x, point, side, last.value))) {
+                return status;
+            }
+        }
+        const auto fail = [&](const std::string &reason) {
+            std::free(*out_error);
+            *out_error = nullptr;
+            return write_error(MATHSDK_STATUS_DOMAIN_ERROR, reason.c_str(), out_error);
+        };
+        for (const auto &each : found) {
+            if (each.kind == EndBehavior::oscillates) {
+                return fail("the limit does not exist: the function keeps oscillating");
+            }
+        }
+        const auto &left = found.front().value;
+        const auto &right = found.back().value;
+        const bool finite = mathsdk::is_finite_value(left) && mathsdk::is_finite_value(right);
+        if (!SymEngine::eq(*left, *right) && !(finite && mathsdk::equivalent(left, right))) {
+            return fail(
+                "the limit does not exist: it tends to " + mathsdk::str(left) + " on the left and "
+                + mathsdk::str(right) + " on the right"
+            );
+        }
+        const auto result = mathsdk::str(left);
+        std::free(*out_error);
+        *out_error = nullptr;
+        explain(
+            trace,
+            "limit",
+            "Limit(" + mathsdk::str(f) + ", " + x->get_name() + ", " + mathsdk::str(point) + ")",
+            result,
+            [](StepTrace &) {}
+        );
+        return write_result(result, out_result, out_error);
+    } catch (...) {
+        return *out_error == nullptr
+            ? write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, "the limit could not be settled", out_error)
+            : status;
+    }
+}
+
 struct RealPoint
 {
     SymEngine::RCP<const SymEngine::Basic> exact;
@@ -1122,7 +1227,8 @@ struct RealPoint
 
 bool within(double value, double lo, double hi)
 {
-    const auto slack = 1e-12 * std::max({1.0, std::abs(lo), std::abs(hi)});
+    const auto size = [](double bound) { return std::isfinite(bound) ? std::abs(bound) : 0.0; };
+    const auto slack = 1e-12 * std::max({1.0, size(lo), size(hi)});
     return value >= lo - slack && value <= hi + slack;
 }
 
@@ -1134,15 +1240,32 @@ bool real_roots_between(
     std::vector<RealPoint> &points
 )
 {
-    const auto roots = SymEngine::solve(polynomial, x);
-    if (!SymEngine::is_a<SymEngine::FiniteSet>(*roots)) {
+    const auto base = SymEngine::is_a<SymEngine::Pow>(*polynomial) ? polynomial->get_args().front() : polynomial;
+    std::vector<mathsdk::Expr> roots;
+    try {
+        roots = mathsdk::polynomial_roots(base, x);
+    } catch (const SymEngine::NotImplementedError &) {
         return false;
     }
-    for (const auto &root : roots->get_args()) {
-        const auto value = SymEngine::eval_complex_double(*root);
-        if (std::abs(value.imag()) <= 1e-12 * std::max(1.0, std::abs(value.real()))
-            && within(value.real(), lo, hi)) {
-            points.push_back({root, value.real()});
+    const auto ratio = SymEngine::div(base, SymEngine::diff(base, x));
+    for (auto root : roots) {
+        double value = 0;
+        try {
+            if (!mathsdk::real_root(root, value)) {
+                continue;
+            }
+        } catch (const SymEngine::NotImplementedError &) {
+            // Newton's steps take away the rounding of the complex radicals.
+            value = SymEngine::eval_complex_double(*root).real();
+            for (int i = 0; i < 3; ++i) {
+                const SymEngine::map_basic_basic at_value{{x, SymEngine::real_double(value)}};
+                const auto step = SymEngine::eval_double(*SymEngine::subs(ratio, at_value));
+                value -= std::isfinite(step) ? step : 0.0;
+            }
+            root = SymEngine::real_double(value);
+        }
+        if (within(value, lo, hi)) {
+            points.push_back({root, value});
         }
     }
     return true;
@@ -1210,6 +1333,17 @@ void collect_domain_parts(const SymEngine::Basic &node, DomainParts &parts)
             if (SymEngine::down_cast<const SymEngine::Rational &>(*power.get_exp()).get_den()->as_integer_class() % 2 == 0) {
                 parts.radicands.push_back(power.get_base());
             }
+        } else if (SymEngine::could_extract_minus(*power.get_exp())) {
+            const auto &base = *power.get_base();
+            if (SymEngine::is_a<SymEngine::Cos>(base)) {
+                parts.trigs.push_back(SymEngine::sec(base.get_args().front()));
+            } else if (SymEngine::is_a<SymEngine::Sin>(base)) {
+                parts.trigs.push_back(SymEngine::csc(base.get_args().front()));
+            } else if (SymEngine::is_a<SymEngine::Cot>(base)) {
+                parts.trigs.push_back(SymEngine::tan(base.get_args().front()));
+            } else if (SymEngine::is_a<SymEngine::Tan>(base)) {
+                parts.trigs.push_back(SymEngine::cot(base.get_args().front()));
+            }
         }
     } else if (SymEngine::is_a<SymEngine::Log>(node)) {
         const auto arg = SymEngine::down_cast<const SymEngine::Log &>(node).get_arg();
@@ -1248,22 +1382,45 @@ bool is_complex(const std::complex<double> &value)
         && std::abs(value.imag()) > 1e-12 * std::max(1.0, std::abs(value.real()));
 }
 
-// SymEngine keeps tan(1 + 2*(-1/2 + pi/4 + h)) as written, so the series
-// would not see that it is tan(pi/2 + 2*h).
-SymEngine::RCP<const SymEngine::Basic> with_expanded_arguments(const SymEngine::RCP<const SymEngine::Basic> &expr)
+int order_of_zero(
+    SymEngine::RCP<const SymEngine::Basic> polynomial,
+    const SymEngine::RCP<const SymEngine::Symbol> &x,
+    const SymEngine::RCP<const SymEngine::Basic> &point
+)
 {
-    if (SymEngine::is_a_sub<SymEngine::OneArgFunction>(*expr)) {
-        const auto &function = SymEngine::down_cast<const SymEngine::OneArgFunction &>(*expr);
-        return function.create(SymEngine::expand(with_expanded_arguments(function.get_arg())));
+    int order = 0;
+    while (SymEngine::has_symbol(*polynomial, *x)
+           && SymEngine::eq(*SymEngine::expand(SymEngine::subs(polynomial, {{x, point}})), *SymEngine::zero)) {
+        polynomial = SymEngine::expand(SymEngine::diff(polynomial, x));
+        ++order;
     }
-    SymEngine::map_basic_basic children;
-    for (const auto &arg : expr->get_args()) {
-        const auto expanded = with_expanded_arguments(arg);
-        if (!SymEngine::eq(*expanded, *arg)) {
-            children[arg] = expanded;
-        }
+    return order;
+}
+
+// A steep pole of a fraction of polynomials, such as 0 in 1/(x**3*(3*x - 2)**3),
+// is missed by the evaluation in pole_at, but its order is exact.
+std::optional<bool> is_pole_of_polynomials(
+    const SymEngine::RCP<const SymEngine::Basic> &f,
+    const SymEngine::RCP<const SymEngine::Symbol> &x,
+    const SymEngine::RCP<const SymEngine::Basic> &point
+)
+{
+    SymEngine::RCP<const SymEngine::Basic> numerator;
+    SymEngine::RCP<const SymEngine::Basic> denominator;
+    SymEngine::as_numer_denom(f, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+    if (SymEngine::free_symbols(*f).size() != 1 || !SymEngine::is_polynomial(*numerator, {x})
+        || !SymEngine::is_polynomial(*denominator, {x})) {
+        return std::nullopt;
     }
-    return children.empty() ? expr : SymEngine::subs(expr, children);
+    if (!SymEngine::is_a_Number(*point) || !SymEngine::down_cast<const SymEngine::Number &>(*point).is_exact()) {
+        // An irrational root, such as 2**(1/3), that is far from one of the
+        // numerator.
+        const SymEngine::map_basic_basic at_point{{x, point}};
+        const auto top = std::abs(SymEngine::eval_complex_double(*SymEngine::subs(numerator, at_point)));
+        const auto bottom = std::abs(SymEngine::eval_complex_double(*SymEngine::subs(denominator, at_point)));
+        return top > 1e-6 && bottom < 1e-9 ? std::optional(true) : std::nullopt;
+    }
+    return order_of_zero(denominator, x, point) > order_of_zero(numerator, x, point);
 }
 
 // A pole is read from the Laurent series at the point, as math_sdk_limit
@@ -1277,10 +1434,16 @@ MathSdkStatus pole_at(
 {
     static const auto h = SymEngine::symbol("__mathsdk_pole_h");
     try {
+        if (const auto is_pole = is_pole_of_polynomials(f, x, point.exact)) {
+            return *is_pole ? MATHSDK_STATUS_DOMAIN_ERROR : MATHSDK_STATUS_OK;
+        }
+        if (SymEngine::is_a<SymEngine::RealDouble>(*point.exact)) {
+            return MATHSDK_STATUS_NOT_IMPLEMENTED;
+        }
         const SymEngine::map_basic_basic shift{{x, SymEngine::add(point.exact, h)}};
-        const auto series = SymEngine::UnivariateSeries::series(
-            with_expanded_arguments(SymEngine::subs(f, shift)),
-            h->get_name(),
+        const auto series = mathsdk::series_at_zero(
+            mathsdk::with_expanded_arguments(SymEngine::subs(f, shift)),
+            h,
             4
         );
         int order = 0;
@@ -1304,13 +1467,16 @@ MathSdkStatus pole_at(
     }
 }
 
+// `edges` splits the interval where the integrand may be singular. An
+// infinite bound is left out of it.
 MathSdkStatus check_interval(
     const SymEngine::RCP<const SymEngine::Basic> &f,
     const SymEngine::RCP<const SymEngine::Symbol> &x,
     double lo,
     double hi,
     std::string &reason,
-    std::vector<double> &edges
+    std::vector<double> &edges,
+    std::optional<RealPoint> &diverges_at
 )
 {
     const auto parameters = sample_parameters(f, x);
@@ -1348,15 +1514,34 @@ MathSdkStatus check_interval(
             real_roots_between(base, x, lo, hi, zeros);
         }
     }
-    std::vector<double> samples{lo, hi};
-    for (int i = 1; i < 64; ++i) {
-        samples.push_back(lo + (hi - lo) * i / 64);
+    const bool bounded = std::isfinite(lo) && std::isfinite(hi);
+    for (const auto bound : {lo, hi}) {
+        if (std::isfinite(bound)) {
+            edges.push_back(bound);
+        }
     }
-    edges = {lo, hi};
     for (const auto &zero : zeros) {
         edges.push_back(zero.value);
     }
+    if (edges.empty()) {
+        edges.push_back(0.0);
+    }
     std::sort(edges.begin(), edges.end());
+    auto samples = edges;
+    const auto first = edges.front();
+    const auto last = edges.back();
+    for (int i = 1; i < 64; ++i) {
+        const auto far = i / (64.0 - i);
+        if (bounded) {
+            samples.push_back(lo + (hi - lo) * i / 64);
+        }
+        if (!std::isfinite(lo)) {
+            samples.push_back(first - far);
+        }
+        if (!std::isfinite(hi)) {
+            samples.push_back(last + far);
+        }
+    }
     for (std::size_t i = 1; i < edges.size(); ++i) {
         samples.push_back((edges[i - 1] + edges[i]) / 2);
     }
@@ -1382,8 +1567,12 @@ MathSdkStatus check_interval(
             return MATHSDK_STATUS_NOT_IMPLEMENTED;
         }
     }
+    // An unbounded interval holds infinitely many of them; any one that is a
+    // pole settles that the integral diverges.
+    const auto trigs_from = std::isfinite(lo) ? lo : last - 64;
+    const auto trigs_to = std::isfinite(hi) ? hi : first + 64;
     for (const auto &trig : domain.trigs) {
-        if (!trig_poles_between(*trig, x, lo, hi, poles)) {
+        if (!trig_poles_between(*trig, x, std::min(trigs_from, trigs_to), std::max(trigs_from, trigs_to), poles)) {
             reason = "could not find where the integrand is undefined";
             return MATHSDK_STATUS_NOT_IMPLEMENTED;
         }
@@ -1392,13 +1581,19 @@ MathSdkStatus check_interval(
         const auto status = pole_at(f, x, pole, hi);
         if (status == MATHSDK_STATUS_DOMAIN_ERROR) {
             reason = "the integrand has a pole at " + mathsdk::str(pole.exact) + ", so the integral diverges";
+            diverges_at = pole;
             return status;
         }
-        if (status != MATHSDK_STATUS_OK) {
+        // At a bound, the limit of the antiderivative decides.
+        if (status != MATHSDK_STATUS_OK && !(within(pole.value, lo, lo) || within(pole.value, hi, hi))) {
             reason = "could not tell whether the integrand has a pole at " + mathsdk::str(pole.exact);
             return status;
         }
         edges.push_back(pole.value);
+    }
+    if (!bounded && !domain.trigs.empty()) {
+        reason = "could not find where the integrand is undefined";
+        return MATHSDK_STATUS_NOT_IMPLEMENTED;
     }
     std::sort(edges.begin(), edges.end());
     return MATHSDK_STATUS_OK;
@@ -1463,9 +1658,14 @@ bool confirmed_by_quadrature(
         if (is_complex(expected)) {
             return false;
         }
+        // The nodes next to 1 in 1/sqrt(1 - x**2) round to 1 itself, where it
+        // is infinite but adds nothing to the integral.
         const auto integrand = [&](double t) {
             const auto y = value_at(f, x, t, parameters);
-            return y.imag() == 0.0 ? y.real() : std::numeric_limits<double>::quiet_NaN();
+            if (y.imag() == 0.0 && std::isfinite(y.real())) {
+                return y.real();
+            }
+            return std::find(edges.begin(), edges.end(), t) != edges.end() ? 0.0 : std::numeric_limits<double>::quiet_NaN();
         };
         double quadrature = 0.0;
         double error = 0.0;
@@ -1474,7 +1674,18 @@ bool confirmed_by_quadrature(
             if (edges[i] > edges[i - 1]) {
                 double piece_error = 0.0;
                 double piece_l1 = 0.0;
-                quadrature += sign * integrate_numerically(integrand, edges[i - 1], edges[i], piece_error, piece_l1);
+                auto piece = integrate_numerically(integrand, edges[i - 1], edges[i], piece_error, piece_l1);
+                if (!(piece_error <= 1e-7 * std::max(1.0, piece_l1))) {
+                    // Singular at both ends, as 1/sqrt(1 - x**2) from -1 to 1.
+                    const auto middle = edges[i - 1] + (edges[i] - edges[i - 1]) / 2;
+                    double right_error = 0.0;
+                    double right_l1 = 0.0;
+                    piece = integrate_numerically(integrand, edges[i - 1], middle, piece_error, piece_l1)
+                        + integrate_numerically(integrand, middle, edges[i], right_error, right_l1);
+                    piece_error += right_error;
+                    piece_l1 += right_l1;
+                }
+                quadrature += sign * piece;
                 error += piece_error;
                 l1 += piece_l1;
             }
@@ -1485,6 +1696,179 @@ bool confirmed_by_quadrature(
     } catch (const std::exception &) {
         return false;
     }
+}
+
+bool bound_value(const mathsdk::Expr &bound, double &value)
+{
+    if (SymEngine::is_a_sub<SymEngine::Infty>(*bound)) {
+        const auto &infinity = SymEngine::down_cast<const SymEngine::Infty &>(*bound);
+        value = infinity.is_positive() ? HUGE_VAL : -HUGE_VAL;
+        return infinity.is_positive() || infinity.is_negative();
+    }
+    value = SymEngine::eval_double(*bound);
+    return std::isfinite(value);
+}
+
+// The antiderivative at a bound, or its limit from inside the interval when
+// the bound is infinite or it cannot be evaluated there, as x*log(x) at 0.
+MathSdkStatus value_at_bound(
+    const mathsdk::Expr &antiderivative,
+    const mathsdk::Var &x,
+    const mathsdk::Expr &bound,
+    int direction,
+    mathsdk::Expr &value,
+    bool &by_limit,
+    std::string &reason
+)
+{
+    if (!SymEngine::is_a_sub<SymEngine::Infty>(*bound)) {
+        const SymEngine::map_basic_basic at_bound{{x, bound}};
+        try {
+            value = mathsdk::substitute_real(antiderivative, at_bound);
+            if (mathsdk::is_finite_value(value)) {
+                return MATHSDK_STATUS_OK;
+            }
+        } catch (const SymEngine::SymEngineException &) {
+        }
+    }
+    by_limit = true;
+    const auto behavior = mathsdk::behavior_toward(antiderivative, x, bound, direction);
+    const auto place = " toward " + mathsdk::str(bound);
+    if (behavior.kind == mathsdk::EndBehavior::oscillates) {
+        reason = "the integral diverges: its antiderivative keeps oscillating" + place;
+        return MATHSDK_STATUS_DOMAIN_ERROR;
+    }
+    if (behavior.kind == mathsdk::EndBehavior::unknown
+        || !growth_confirmed_numerically(antiderivative, x, bound, direction, behavior.value)) {
+        reason = "could not tell whether the integral converges" + place;
+        return MATHSDK_STATUS_NOT_IMPLEMENTED;
+    }
+    value = behavior.value;
+    if (SymEngine::is_a_sub<SymEngine::Infty>(*value)) {
+        reason = "the integral diverges: its antiderivative tends to " + mathsdk::str(value) + place;
+        return MATHSDK_STATUS_DOMAIN_ERROR;
+    }
+    return MATHSDK_STATUS_OK;
+}
+
+// The part of the denominator of f that is zero at a point, such as 2*x - 6
+// at 3; null when there is none.
+mathsdk::Expr vanishing_factor(const mathsdk::Expr &f, const mathsdk::Var &x, const mathsdk::Expr &point)
+{
+    mathsdk::Expr numerator;
+    mathsdk::Expr denominator;
+    SymEngine::as_numer_denom(f, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+    std::vector<mathsdk::Expr> candidates{denominator};
+    if (SymEngine::is_a<SymEngine::Mul>(*denominator)) {
+        const auto factors = denominator->get_args();
+        candidates.assign(factors.begin(), factors.end());
+    }
+    DomainParts domain;
+    collect_domain_parts(*f, domain);
+    for (const auto &trig : domain.trigs) {
+        const auto angle = trig->get_args().front();
+        const bool cosine = SymEngine::is_a<SymEngine::Tan>(*trig) || SymEngine::is_a<SymEngine::Sec>(*trig);
+        candidates.push_back(cosine ? SymEngine::cos(angle) : SymEngine::sin(angle));
+    }
+    const SymEngine::map_basic_basic at_point{{x, point}};
+    for (auto candidate : candidates) {
+        if (SymEngine::is_a<SymEngine::Pow>(*candidate)) {
+            candidate = SymEngine::down_cast<const SymEngine::Pow &>(*candidate).get_base();
+        }
+        if (!SymEngine::has_symbol(*candidate, *x)) {
+            continue;
+        }
+        try {
+            const auto value = SymEngine::expand(SymEngine::subs(candidate, at_point));
+            if (SymEngine::free_symbols(*value).empty() && std::abs(SymEngine::eval_double(*value)) < 1e-9) {
+                return candidate;
+            }
+        } catch (const std::exception &) {
+        }
+    }
+    return mathsdk::Expr();
+}
+
+boost::json::object limit_data(const mathsdk::Expr &point, int direction, const std::optional<std::string> &value)
+{
+    boost::json::object data;
+    data["point"] = mathsdk::str(point);
+    data["direction"] = SymEngine::is_a_sub<SymEngine::Infty>(*point) ? 0 : direction;
+    data["value"] = value ? boost::json::value(*value) : boost::json::value(nullptr);
+    return data;
+}
+
+struct DefiniteIntegral
+{
+    mathsdk::Expr integrand;
+    mathsdk::Var x;
+    mathsdk::Expr lower;
+    mathsdk::Expr upper;
+    double lower_value;
+    double upper_value;
+
+    std::string str() const
+    {
+        return "Integral(" + mathsdk::str(integrand) + ", " + x->get_name() + ", " + mathsdk::str(lower) + ", "
+            + mathsdk::str(upper) + ")";
+    }
+};
+
+// Where the integral diverges, its antiderivative, the limit there and the
+// conclusion. One side is enough. The antiderivative may be null, and its
+// limit is left out when it cannot be told.
+void trace_divergence(
+    const DefiniteIntegral &integral,
+    const RealPoint &point,
+    const mathsdk::Expr &antiderivative,
+    const StepTrace &antiderivative_steps,
+    StepTrace &trace
+)
+{
+    const auto at = [&](double bound) {
+        return point.value == bound || (std::isfinite(bound) && within(point.value, bound, bound));
+    };
+    const bool at_lower = at(integral.lower_value);
+    const bool at_upper = !at_lower && at(integral.upper_value);
+    boost::json::object where;
+    where["point"] = mathsdk::str(point.exact);
+    where["position"] = at_lower ? "lower_bound" : at_upper ? "upper_bound" : "inside";
+
+    const auto factor = vanishing_factor(integral.integrand, integral.x, point.exact);
+    if (!factor.is_null()) {
+        const auto name = integral.x->get_name();
+        trace.add("singular_point", mathsdk::str(factor) + " = 0", name + " = " + mathsdk::str(point.exact), true);
+        trace.set_data(trace.size() - 1, where);
+    }
+    if (!antiderivative.is_null()) {
+        trace.append(antiderivative_steps);
+        using mathsdk::EndBehavior;
+        const int from_start = integral.lower_value < integral.upper_value ? -1 : 1;
+        const auto sides = at_lower ? std::vector<int>{-from_start}
+            : at_upper              ? std::vector<int>{from_start}
+                                    : std::vector<int>{from_start, -from_start};
+        for (const auto side : sides) {
+            const auto behavior = mathsdk::behavior_toward(antiderivative, integral.x, point.exact, side);
+            const bool infinite = behavior.kind == EndBehavior::limit
+                && SymEngine::is_a_sub<SymEngine::Infty>(*behavior.value)
+                && growth_confirmed_numerically(antiderivative, integral.x, point.exact, side, behavior.value);
+            if (!infinite && behavior.kind != EndBehavior::oscillates) {
+                continue;
+            }
+            const auto value = infinite ? std::optional(mathsdk::str(behavior.value)) : std::nullopt;
+            trace.add(
+                at_lower ? "limit_at_lower_bound" : at_upper ? "limit_at_upper_bound" : "limit_at_singular_point",
+                "Limit(" + mathsdk::str(antiderivative) + ", " + integral.x->get_name() + ", "
+                    + mathsdk::str(point.exact) + ")",
+                value.value_or("DoesNotExist"),
+                true
+            );
+            trace.set_data(trace.size() - 1, limit_data(point.exact, side, value));
+            break;
+        }
+    }
+    trace.add("integral_diverges", integral.str(), "Diverges", true);
+    trace.set_data(trace.size() - 1, where);
 }
 
 MathSdkStatus compute_integral(
@@ -1539,18 +1923,22 @@ MathSdkStatus compute_integral(
             symbol,
             trace == nullptr ? nullptr : &antiderivative_steps
         );
-        if (antiderivative.is_null()) {
+        const auto no_antiderivative = [&] {
             return write_error(
                 MATHSDK_STATUS_NOT_IMPLEMENTED,
                 "No antiderivative found with the supported rule set "
-                "(power rule, exp/log, sin/cos/tan, arctan, sin**2/cos**2, linearity, "
-                "linear and u-substitution, integration by parts)",
+                "(powers, exp/log, trigonometric, hyperbolic and inverse functions, "
+                "roots of quadratics, substitution, polynomial division, "
+                "partial fractions, integration by parts)",
                 out_error
             );
+        };
+        if (antiderivative.is_null() && !has_lower) {
+            return no_antiderivative();
         }
-        const auto integral = mathsdk::integral_str(parsed_expr, symbol);
 
         if (!has_lower) {
+            const auto integral = mathsdk::integral_str(parsed_expr, symbol);
             const auto result = mathsdk::str(antiderivative) + " + C";
             explain(trace, "integrate", integral, result, [&](StepTrace &steps) {
                 steps = antiderivative_steps;
@@ -1568,46 +1956,83 @@ MathSdkStatus compute_integral(
                 out_error
             );
         }
-        const auto lower_value = SymEngine::eval_double(*lower);
-        const auto upper_value = SymEngine::eval_double(*upper);
-        if (!std::isfinite(lower_value) || !std::isfinite(upper_value)) {
+        double lower_value = 0.0;
+        double upper_value = 0.0;
+        if (!bound_value(lower, lower_value) || !bound_value(upper, upper_value)
+            || (std::isinf(lower_value) && lower_value == upper_value)) {
             return write_error(
-                MATHSDK_STATUS_NOT_IMPLEMENTED,
-                "lower_bound and upper_bound must be finite",
+                MATHSDK_STATUS_INVALID_ARGUMENT,
+                "lower_bound and upper_bound must be numbers, oo or -oo, and not the same infinity",
                 out_error
             );
         }
+        const DefiniteIntegral integral{parsed_expr, symbol, lower, upper, lower_value, upper_value};
         std::string reason;
+        const auto diverges = [&](const RealPoint &point) {
+            explain(trace, "integral_diverges", integral.str(), "Diverges", [&](StepTrace &steps) {
+                trace_divergence(integral, point, antiderivative, antiderivative_steps, steps);
+            });
+            return write_error(MATHSDK_STATUS_DOMAIN_ERROR, reason.c_str(), out_error);
+        };
         std::vector<double> edges;
+        std::optional<RealPoint> pole;
         const auto domain = check_interval(
             parsed_expr,
             symbol,
             std::min(lower_value, upper_value),
             std::max(lower_value, upper_value),
             reason,
-            edges
+            edges,
+            pole
         );
+        if (pole) {
+            return diverges(*pole);
+        }
+        if (antiderivative.is_null() && domain != MATHSDK_STATUS_DOMAIN_ERROR) {
+            return no_antiderivative();
+        }
         if (domain != MATHSDK_STATUS_OK) {
             return write_error(domain, reason.c_str(), out_error);
         }
 
-        const SymEngine::map_basic_basic at_upper{{symbol, upper}};
-        const SymEngine::map_basic_basic at_lower{{symbol, lower}};
-        const auto value_at_upper = mathsdk::substitute_real(antiderivative, at_upper);
-        const auto value_at_lower = mathsdk::substitute_real(antiderivative, at_lower);
-        const auto definite_value = SymEngine::sub(value_at_upper, value_at_lower);
-
-        if (SymEngine::eq(*definite_value, *SymEngine::ComplexInf)
-            || SymEngine::eq(*definite_value, *SymEngine::Nan)) {
-            return write_error(
-                MATHSDK_STATUS_NOT_IMPLEMENTED,
-                "definite integral is unbounded or undefined on this interval",
-                out_error
-            );
+        const bool forward = lower_value < upper_value;
+        mathsdk::Expr value_at_upper;
+        mathsdk::Expr value_at_lower;
+        bool upper_by_limit = false;
+        bool lower_by_limit = false;
+        const int upper_side = forward ? -1 : 1;
+        RealPoint unsettled{upper, upper_value};
+        auto settled = value_at_bound(antiderivative, symbol, upper, upper_side, value_at_upper, upper_by_limit, reason);
+        if (settled == MATHSDK_STATUS_OK) {
+            unsettled = {lower, lower_value};
+            settled = value_at_bound(antiderivative, symbol, lower, -upper_side, value_at_lower, lower_by_limit, reason);
         }
+        if (settled == MATHSDK_STATUS_DOMAIN_ERROR) {
+            return diverges(unsettled);
+        }
+        if (settled != MATHSDK_STATUS_OK) {
+            return write_error(settled, reason.c_str(), out_error);
+        }
+        const auto definite_value = SymEngine::add(
+            value_at_upper, mathsdk::distributed(SymEngine::minus_one, value_at_lower)
+        );
+
+        // Past the last edge the integrand has no singularity left, so up to
+        // an infinite bound it is enough to check the antiderivative a way in.
+        const auto checked_at = [&](double bound, const mathsdk::Expr &value) {
+            if (std::isfinite(bound)) {
+                return value;
+            }
+            const auto point = bound > 0 ? edges.back() + 8.0 : edges.front() - 8.0;
+            edges.insert(bound > 0 ? edges.end() : edges.begin(), point);
+            const SymEngine::map_basic_basic at_point{{symbol, SymEngine::real_double(point)}};
+            return mathsdk::substitute_real(antiderivative, at_point);
+        };
+        const auto checked_upper = checked_at(upper_value, value_at_upper);
+        const auto checked_lower = checked_at(lower_value, value_at_lower);
         if (lower_value != upper_value
             && !confirmed_by_quadrature(
-                parsed_expr, symbol, edges, lower_value < upper_value ? 1.0 : -1.0, definite_value
+                parsed_expr, symbol, edges, forward ? 1.0 : -1.0, SymEngine::sub(checked_upper, checked_lower)
             )) {
             return write_error(
                 MATHSDK_STATUS_NOT_IMPLEMENTED,
@@ -1620,25 +2045,34 @@ MathSdkStatus compute_integral(
         explain(
             trace,
             "integrate",
-            "Integral(" + mathsdk::str(parsed_expr) + ", " + symbol->get_name() + ", "
-                + mathsdk::str(lower) + ", " + mathsdk::str(upper) + ")",
+            integral.str(),
             result,
             [&](StepTrace &steps) {
                 steps = antiderivative_steps;
                 const auto name = symbol->get_name();
                 const auto f = mathsdk::str(antiderivative);
+                const auto evaluated = [&](const mathsdk::Expr &bound, bool by_limit) {
+                    return by_limit ? "Limit(" + f + ", " + name + ", " + mathsdk::str(bound) + ")"
+                                    : mathsdk::replace_symbol(f, name, mathsdk::str(bound));
+                };
                 steps.add(
-                    "evaluate_upper_bound",
-                    mathsdk::replace_symbol(f, name, mathsdk::str(upper)),
+                    upper_by_limit ? "limit_at_upper_bound" : "evaluate_upper_bound",
+                    evaluated(upper, upper_by_limit),
                     mathsdk::str(value_at_upper),
                     true
                 );
+                if (upper_by_limit) {
+                    steps.set_data(steps.size() - 1, limit_data(upper, upper_side, mathsdk::str(value_at_upper)));
+                }
                 steps.add(
-                    "evaluate_lower_bound",
-                    mathsdk::replace_symbol(f, name, mathsdk::str(lower)),
+                    lower_by_limit ? "limit_at_lower_bound" : "evaluate_lower_bound",
+                    evaluated(lower, lower_by_limit),
                     mathsdk::str(value_at_lower),
                     true
                 );
+                if (lower_by_limit) {
+                    steps.set_data(steps.size() - 1, limit_data(lower, -upper_side, mathsdk::str(value_at_lower)));
+                }
                 steps.add(
                     "subtract_bounds",
                     mathsdk::wrap(mathsdk::str(value_at_upper)) + " - "
@@ -1708,7 +2142,7 @@ MathSdkStatus compute_series(
         const auto shifted = SymEngine::subs(parsed_expr, shift);
 
         const auto prec = static_cast<unsigned>(order) + 1;
-        const auto series = SymEngine::UnivariateSeries::series(shifted, h->get_name(), prec);
+        const auto series = mathsdk::series_at_zero(shifted, h, prec);
 
         const SymEngine::RCP<const SymEngine::Basic> offset = SymEngine::eq(*point, *SymEngine::zero)
             ? SymEngine::RCP<const SymEngine::Basic>(symbol)
@@ -2583,6 +3017,60 @@ MathSdkStatus compute_prime_factors(
     }
 }
 
+MathSdkStatus compute_divide_polynomials(
+    const char *dividend,
+    const char *divisor,
+    const char *variable,
+    char **out_result,
+    char **out_error,
+    StepTrace *trace
+) noexcept
+{
+    if (out_result == nullptr || out_error == nullptr) {
+        return MATHSDK_STATUS_INVALID_ARGUMENT;
+    }
+
+    *out_result = nullptr;
+    *out_error = nullptr;
+
+    if (is_blank(dividend) || is_blank(divisor) || is_blank(variable)) {
+        return write_error(
+            MATHSDK_STATUS_INVALID_ARGUMENT,
+            "dividend, divisor, and variable are required",
+            out_error
+        );
+    }
+
+    try {
+        const auto parsed_dividend = mathsdk::parse(dividend);
+        const auto parsed_divisor = mathsdk::parse(divisor);
+        const auto parsed_var = mathsdk::parse(variable);
+        if (!SymEngine::is_a<SymEngine::Symbol>(*parsed_var)) {
+            return write_error(
+                MATHSDK_STATUS_INVALID_ARGUMENT,
+                "variable must be a single symbol, e.g. \"x\"",
+                out_error
+            );
+        }
+        const auto x = SymEngine::rcp_static_cast<const SymEngine::Symbol>(parsed_var);
+        const auto division = mathsdk::divide_polynomials(parsed_dividend, parsed_divisor, x, trace);
+        const auto fraction = mathsdk::wrap(mathsdk::ordered(parsed_dividend, x)) + "/"
+            + mathsdk::wrap(mathsdk::ordered(parsed_divisor, x));
+        explain(trace, "polynomial_division", fraction, fraction, [](StepTrace &) {});
+
+        boost::json::object result;
+        result["quotient"] = mathsdk::ordered(division.quotient, x);
+        result["remainder"] = mathsdk::ordered(division.remainder, x);
+        return write_result(boost::json::serialize(result), out_result, out_error);
+    } catch (SymEngine::SymEngineException &error) {
+        return write_error(map_symengine_status(error.error_code()), error.what(), out_error);
+    } catch (const std::exception &error) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, error.what(), out_error);
+    } catch (...) {
+        return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
+    }
+}
+
 // A difference that does not reduce to 0 can still be 0 through an identity
 // SymEngine does not apply, such as sqrt(x**2) = abs(x), so two
 // expressions are reported as different only where they evaluate apart.
@@ -3158,6 +3646,31 @@ MathSdkStatus math_sdk_prime_factors_steps(
 {
     return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
         return compute_prime_factors(number, out_result, out_error, trace);
+    });
+}
+
+MathSdkStatus math_sdk_divide_polynomials(
+    const char *dividend,
+    const char *divisor,
+    const char *variable,
+    char **out_result,
+    char **out_error
+) noexcept
+{
+    return compute_divide_polynomials(dividend, divisor, variable, out_result, out_error, nullptr);
+}
+
+MathSdkStatus math_sdk_divide_polynomials_steps(
+    const char *dividend,
+    const char *divisor,
+    const char *variable,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_divide_polynomials(dividend, divisor, variable, out_result, out_error, trace);
     });
 }
 

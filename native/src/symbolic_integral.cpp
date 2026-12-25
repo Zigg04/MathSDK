@@ -1,8 +1,11 @@
 #include "symbolic_integral.h"
+#include "integral_rules.h"
 
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <optional>
+#include <string>
 #include <vector>
 
 #include <symengine/add.h>
@@ -15,6 +18,7 @@
 #include <symengine/rational.h>
 #include <symengine/real_double.h>
 #include <symengine/subs.h>
+#include <symengine/symengine_exception.h>
 #include <symengine/test_visitors.h>
 #include <symengine/visitor.h>
 
@@ -58,6 +62,13 @@ RCP<const Basic> integrate(
     int depth
 );
 
+RCP<const Basic> integrate_by_basic_rules(
+    const RCP<const Basic> &expr,
+    const RCP<const Symbol> &x,
+    StepTrace *trace,
+    int depth
+);
+
 RCP<const Basic> integrate_part(
     const RCP<const Basic> &expr,
     const RCP<const Symbol> &x,
@@ -72,6 +83,17 @@ RCP<const Basic> integrate_part(
         parts.push_back(trace->size() - 1);
     }
     return result;
+}
+
+RCP<const Symbol> new_variable(const RCP<const Basic> &expr)
+{
+    for (const auto *name : {"u", "t", "w", "v", "s"}) {
+        const auto variable = SymEngine::symbol(name);
+        if (!depends_on(expr, variable)) {
+            return variable;
+        }
+    }
+    return SymEngine::symbol("__mathsdk_u");
 }
 
 RCP<const Basic> power_rule(const RCP<const Basic> &base, const RCP<const Basic> &exponent)
@@ -118,8 +140,86 @@ bool is_positive_number(const RCP<const Basic> &value)
         && SymEngine::down_cast<const SymEngine::Number &>(*value).is_positive();
 }
 
+// a*x**2 + b*x + c with numbers as coefficients.
+struct Quadratic
+{
+    RCP<const Basic> a;
+    RCP<const Basic> b;
+    RCP<const Basic> c;
+    RCP<const Basic> discriminant;
+
+    bool never_zero() const
+    {
+        return is_positive_number(SymEngine::neg(discriminant));
+    }
+
+    bool has_rational_roots() const
+    {
+        return SymEngine::is_a_Number(*SymEngine::sqrt(discriminant)) && !never_zero();
+    }
+};
+
+std::optional<Quadratic> as_quadratic(const RCP<const Basic> &expr, const RCP<const Symbol> &x)
+{
+    if (!SymEngine::is_a<SymEngine::Add>(*expr) || !SymEngine::is_polynomial(*expr, SymEngine::set_basic{x})) {
+        return std::nullopt;
+    }
+    std::vector<RCP<const Basic>> found;
+    try {
+        found = coefficients_of(expr, x);
+    } catch (const SymEngine::NotImplementedError &) {
+        return std::nullopt;
+    }
+    if (found.size() != 3 || !std::all_of(found.begin(), found.end(), [](const auto &each) {
+            return SymEngine::is_a_Number(*each) && !SymEngine::is_a_Complex(*each);
+        })) {
+        return std::nullopt;
+    }
+    const auto discriminant = SymEngine::sub(
+        SymEngine::mul(found[1], found[1]), SymEngine::mul(SymEngine::integer(4), SymEngine::mul(found[0], found[2]))
+    );
+    return Quadratic{found[2], found[1], found[0], discriminant};
+}
+
+bool always_positive(const RCP<const Basic> &expr, const RCP<const Symbol> &x);
+
+bool never_negative(const RCP<const Basic> &expr, const RCP<const Symbol> &x)
+{
+    if (SymEngine::is_a<SymEngine::Pow>(*expr)) {
+        const auto exponent = SymEngine::down_cast<const SymEngine::Pow &>(*expr).get_exp();
+        const auto half = SymEngine::div(exponent, SymEngine::integer(2));
+        const bool even_root = SymEngine::is_a<SymEngine::Rational>(*exponent)
+            && SymEngine::down_cast<const SymEngine::Rational &>(*exponent).get_den()->as_integer_class() % 2 == 0;
+        if (even_root || SymEngine::is_a<SymEngine::Integer>(*half)) {
+            return true;
+        }
+    }
+    if (SymEngine::is_a<SymEngine::Mul>(*expr)) {
+        const auto factors = expr->get_args();
+        return std::all_of(factors.begin(), factors.end(), [&](const auto &factor) { return never_negative(factor, x); });
+    }
+    return always_positive(expr, x);
+}
+
 bool always_positive(const RCP<const Basic> &expr, const RCP<const Symbol> &x)
 {
+    if (is_positive_number(expr) || SymEngine::is_a<SymEngine::Cosh>(*expr)) {
+        return true;
+    }
+    if (SymEngine::is_a<SymEngine::Pow>(*expr)) {
+        const auto base = SymEngine::down_cast<const SymEngine::Pow &>(*expr).get_base();
+        return is_positive_number(base) || SymEngine::eq(*base, *SymEngine::E);
+    }
+    if (SymEngine::is_a<SymEngine::Add>(*expr)) {
+        const auto terms = expr->get_args();
+        if (std::all_of(terms.begin(), terms.end(), [&](const auto &term) { return never_negative(term, x); })
+            && std::any_of(terms.begin(), terms.end(), [&](const auto &term) { return always_positive(term, x); })) {
+            return true;
+        }
+    }
+    if (const auto quadratic = as_quadratic(expr, x)) {
+        return is_positive_number(quadratic->a) && quadratic->never_zero();
+    }
     const auto expanded = SymEngine::expand(expr);
     if (!SymEngine::is_a<SymEngine::Add>(*expanded)) {
         return false;
@@ -169,22 +269,191 @@ RCP<const Basic> without_positive_abs(const RCP<const Basic> &expr, const RCP<co
     return SymEngine::subs(expr, found);
 }
 
-RCP<const Basic> arctangent(const RCP<const Basic> &base, const RCP<const Symbol> &x)
+// sqrt(10)/5 for 2/5: one radical, where sqrt(2)/sqrt(5) would not cancel
+// with it.
+RCP<const Basic> single_root(const RCP<const Basic> &value)
 {
-    const SymEngine::map_basic_basic at_zero{{x, SymEngine::zero}};
-    const auto constant = SymEngine::expand(SymEngine::subs(base, at_zero));
-    const auto square = SymEngine::div(
-        SymEngine::diff(SymEngine::diff(base, x), x),
-        SymEngine::integer(2)
-    );
-    const auto rebuilt = SymEngine::add(constant, SymEngine::mul(square, SymEngine::pow(x, SymEngine::integer(2))));
-    if (!is_positive_number(constant) || !is_positive_number(square)
-        || !SymEngine::eq(*SymEngine::expand(SymEngine::sub(base, rebuilt)), *SymEngine::zero)) {
+    RCP<const Basic> numerator;
+    RCP<const Basic> denominator;
+    SymEngine::as_numer_denom(value, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+    return SymEngine::div(SymEngine::sqrt(SymEngine::mul(numerator, denominator)), denominator);
+}
+
+// 1/(a*x**2 + b*x + c) without real roots, by writing the denominator as
+// a*(x + shift)**2 + rest.
+RCP<const Basic> arctangent(const RCP<const Basic> &base, const RCP<const Symbol> &x, StepTrace *trace)
+{
+    const auto quadratic = as_quadratic(base, x);
+    if (!quadratic || !quadratic->never_zero()) {
         return SymEngine::RCP<const Basic>();
     }
-    return SymEngine::div(
-        SymEngine::atan(SymEngine::mul(x, SymEngine::sqrt(SymEngine::div(square, constant)))),
-        SymEngine::sqrt(SymEngine::mul(constant, square))
+    if (!is_positive_number(quadratic->a)) {
+        const auto opposite = arctangent(SymEngine::expand(SymEngine::neg(base)), x, trace);
+        return SymEngine::neg(opposite);
+    }
+    const auto &a = quadratic->a;
+    const auto shift = SymEngine::div(quadratic->b, SymEngine::mul(SymEngine::integer(2), a));
+    const auto rest = SymEngine::sub(quadratic->c, SymEngine::mul(a, SymEngine::mul(shift, shift)));
+    auto line = SymEngine::add(x, shift);
+    if (trace != nullptr && !SymEngine::eq(*line, *x)) {
+        const auto square = wrap(ordered(line, x)) + "**2 + " + str(rest);
+        trace->add(
+            "complete_square",
+            ordered(base, x),
+            SymEngine::eq(*a, *SymEngine::one) ? square : wrap(str(a)) + "*" + square,
+            true
+        );
+    }
+    const auto area = SymEngine::mul(rest, a);
+    const auto root = single_root(area);
+    auto scale = SymEngine::div(root, rest);
+    if (SymEngine::is_a<SymEngine::Rational>(*shift)) {
+        const auto denominator = SymEngine::down_cast<const SymEngine::Rational &>(*shift).get_den();
+        line = SymEngine::expand(SymEngine::mul(denominator, line));
+        scale = SymEngine::div(scale, denominator);
+    }
+    return SymEngine::mul(SymEngine::div(root, area), SymEngine::atan(SymEngine::mul(line, scale)));
+}
+
+// 1/q**n for a quadratic q without rational roots, from 1/q**(n - 1).
+RCP<const Basic> quadratic_reduction(
+    const RCP<const Basic> &expr,
+    const RCP<const Symbol> &x,
+    StepTrace *trace,
+    int depth
+)
+{
+    const auto &power = SymEngine::down_cast<const SymEngine::Pow &>(*expr);
+    long long exponent = 0;
+    const auto quadratic = as_quadratic(power.get_base(), x);
+    if (!quadratic || quadratic->has_rational_roots() || !small_integer(power.get_exp(), exponent) || exponent > -2) {
+        return SymEngine::RCP<const Basic>();
+    }
+    std::vector<std::size_t> parts;
+    const auto lower = SymEngine::pow(power.get_base(), SymEngine::integer(exponent + 1));
+    const auto rest = integrate_part(lower, x, trace, depth, parts);
+    if (rest.is_null()) {
+        return rest;
+    }
+    const auto n = -exponent;
+    const auto scale = SymEngine::mul(SymEngine::integer(1 - n), quadratic->discriminant);
+    const auto slope = SymEngine::expand(SymEngine::diff(power.get_base(), x));
+    const auto direct = SymEngine::mul(SymEngine::expand(SymEngine::div(slope, scale)), lower);
+    const auto factor = SymEngine::div(SymEngine::mul(SymEngine::integer(2 * (2 * n - 3)), quadratic->a), scale);
+    return noted(
+        trace, "reduction_formula", expr, x, SymEngine::add(direct, distributed(factor, rest)), parts
+    );
+}
+
+// Functions whose derivative has only powers, so integration by parts
+// differentiates them, and their whole powers.
+bool simplifies_by_differentiating(const RCP<const Basic> &f)
+{
+    if (SymEngine::is_a<SymEngine::Pow>(*f)) {
+        const auto &power = SymEngine::down_cast<const SymEngine::Pow &>(*f);
+        return SymEngine::is_a<SymEngine::Integer>(*power.get_exp()) && is_positive_number(power.get_exp())
+            && simplifies_by_differentiating(power.get_base());
+    }
+    return SymEngine::is_a<SymEngine::Log>(*f) || SymEngine::is_a<SymEngine::ATan>(*f)
+        || SymEngine::is_a<SymEngine::ACot>(*f) || SymEngine::is_a<SymEngine::ASin>(*f)
+        || SymEngine::is_a<SymEngine::ACos>(*f) || SymEngine::is_a<SymEngine::ASinh>(*f)
+        || SymEngine::is_a<SymEngine::ACosh>(*f) || SymEngine::is_a<SymEngine::ATanh>(*f);
+}
+
+bool has_inverse_function(const RCP<const Basic> &expr, const RCP<const Symbol> &x)
+{
+    if (!depends_on(expr, x)) {
+        return false;
+    }
+    const auto args = expr->get_args();
+    return simplifies_by_differentiating(expr)
+        || std::any_of(args.begin(), args.end(), [&](const auto &arg) { return has_inverse_function(arg, x); });
+}
+
+// x for exp(log(x)) and for log(exp(x)), which SymEngine keeps.
+RCP<const Basic> without_inverse_pairs(const RCP<const Basic> &expr)
+{
+    SymEngine::map_basic_basic simpler;
+    for (const auto &arg : expr->get_args()) {
+        const auto each = without_inverse_pairs(arg);
+        if (!SymEngine::eq(*each, *arg)) {
+            simpler[arg] = each;
+        }
+    }
+    const auto inside = simpler.empty() ? expr : SymEngine::subs(expr, simpler);
+    if (SymEngine::is_a<SymEngine::Pow>(*inside)) {
+        const auto &power = SymEngine::down_cast<const SymEngine::Pow &>(*inside);
+        if (SymEngine::eq(*power.get_base(), *SymEngine::E)
+            && !SymEngine::atoms<SymEngine::Log>(*power.get_exp()).empty()) {
+            return exponential_of(power.get_exp());
+        }
+    }
+    if (SymEngine::is_a<SymEngine::Log>(*inside)) {
+        auto arg = SymEngine::down_cast<const SymEngine::Log &>(*inside).get_arg();
+        if (SymEngine::is_a<SymEngine::Abs>(*arg)) {
+            arg = SymEngine::down_cast<const SymEngine::Abs &>(*arg).get_arg();
+        }
+        if (SymEngine::is_a<SymEngine::Pow>(*arg)) {
+            const auto &power = SymEngine::down_cast<const SymEngine::Pow &>(*arg);
+            if (SymEngine::eq(*power.get_base(), *SymEngine::E)) {
+                return power.get_exp();
+            }
+        }
+    }
+    return inside;
+}
+
+// The integral of factor*outer(inner)*inner' from the one of outer(u), whose
+// steps are only written when it takes more than one.
+RCP<const Basic> integrate_in_new_variable(
+    const char *rule,
+    const RCP<const Basic> &expr,
+    const RCP<const Symbol> &x,
+    const RCP<const Basic> &factor,
+    const RCP<const Basic> &outer,
+    const RCP<const Symbol> &u,
+    const RCP<const Basic> &inner,
+    StepTrace *trace,
+    int depth
+)
+{
+    StepTrace steps;
+    const auto antiderivative = integrate(outer, u, trace == nullptr ? nullptr : &steps, depth + 1);
+    if (antiderivative.is_null()) {
+        return antiderivative;
+    }
+    std::vector<std::size_t> parts;
+    if (steps.size() > 1) {
+        const auto scale = SymEngine::eq(*factor, *SymEngine::one) ? ""
+            : SymEngine::eq(*factor, *SymEngine::minus_one)      ? "-"
+                                                                 : wrap(str(factor)) + "*";
+        trace->add("change_variable", u->get_name() + " = " + str(inner), scale + integral_str(outer, u), true);
+        trace->append(steps);
+        parts.push_back(trace->size() - 1);
+    }
+    const auto in_x = without_inverse_pairs(SymEngine::subs(antiderivative, {{u, inner}}));
+    auto result = distributed(factor, without_positive_abs(in_x, x));
+    if (SymEngine::is_a<SymEngine::Add>(*result)) {
+        result = SymEngine::sub(result, SymEngine::down_cast<const SymEngine::Add &>(*result).get_coef());
+    }
+    return noted(trace, rule, expr, x, result, std::move(parts));
+}
+
+// log(2*x + 1)**2 or atan(2*x + 1), from the integral of log(x)**2 or atan(x).
+RCP<const Basic> linear_change(const RCP<const Basic> &expr, const RCP<const Symbol> &x, StepTrace *trace, int depth)
+{
+    const auto u = new_variable(expr);
+    auto inner = expr;
+    while (SymEngine::is_a<SymEngine::Pow>(*inner)) {
+        inner = SymEngine::down_cast<const SymEngine::Pow &>(*inner).get_base();
+    }
+    const auto line = SymEngine::down_cast<const SymEngine::OneArgFunction &>(*inner).get_arg();
+    const auto inverse_slope = linear_coefficient_inverse(line, x);
+    if (SymEngine::eq(*line, *x) || inverse_slope.is_null()) {
+        return SymEngine::RCP<const Basic>();
+    }
+    return integrate_in_new_variable(
+        "linear_substitution", expr, x, inverse_slope, SymEngine::subs(expr, {{line, u}}), u, line, trace, depth
     );
 }
 
@@ -278,7 +547,7 @@ RCP<const Basic> integrate_pow(
             return noted(trace, "power_rule", expr, x, power_rule(base, exponent));
         }
         if (SymEngine::eq(*exponent, *SymEngine::minus_one)) {
-            const auto arctan = arctangent(base, x);
+            const auto arctan = arctangent(base, x, trace);
             if (!arctan.is_null()) {
                 return noted(trace, "inverse_trig_rule", expr, x, arctan);
             }
@@ -308,9 +577,43 @@ RCP<const Basic> integrate_pow(
     return SymEngine::RCP<const Basic>();
 }
 
+bool is_fraction_of_polynomials(const RCP<const Basic> &expr, const RCP<const Symbol> &x)
+{
+    const SymEngine::set_basic variables{x};
+    RCP<const Basic> numerator;
+    RCP<const Basic> denominator;
+    SymEngine::as_numer_denom(expr, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+    return depends_on(denominator, x) && SymEngine::is_polynomial(*numerator, variables)
+        && SymEngine::is_polynomial(*denominator, variables);
+}
+
+// 1/2 for (x + 1)/(2*x + 2), which SymEngine does not cancel.
+RCP<const Basic> simplest_ratio(const RCP<const Basic> &ratio, const RCP<const Symbol> &x)
+{
+    RCP<const Basic> numerator;
+    RCP<const Basic> denominator;
+    SymEngine::as_numer_denom(ratio, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+    const auto cancelled = SymEngine::div(numerator, denominator);
+    if (!depends_on(cancelled, x) || !is_fraction_of_polynomials(ratio, x)) {
+        return depends_on(cancelled, x) ? ratio : cancelled;
+    }
+    try {
+        const auto top = coefficients_of(numerator, x);
+        const auto bottom = coefficients_of(denominator, x);
+        if (top.size() != bottom.size()) {
+            return ratio;
+        }
+        const auto constant = SymEngine::div(top.back(), bottom.back());
+        const auto difference = SymEngine::expand(SymEngine::sub(numerator, SymEngine::mul(constant, denominator)));
+        return SymEngine::eq(*difference, *SymEngine::zero) ? constant : ratio;
+    } catch (const SymEngine::NotImplementedError &) {
+        return ratio;
+    }
+}
+
 RCP<const Basic> substitution(const RCP<const Basic> &expr, const RCP<const Symbol> &x, StepTrace *trace, int depth)
 {
-    static const auto u = SymEngine::symbol("__mathsdk_u");
+    const auto u = new_variable(expr);
     for (const auto &factor : expr->get_args()) {
         std::vector<RCP<const Basic>> inners;
         if (SymEngine::is_a_sub<SymEngine::OneArgFunction>(*factor)) {
@@ -324,7 +627,7 @@ RCP<const Basic> substitution(const RCP<const Basic> &expr, const RCP<const Symb
             if (!depends_on(inner, x) || !linear_coefficient_inverse(inner, x).is_null()) {
                 continue;
             }
-            const auto ratio = SymEngine::div(SymEngine::div(expr, factor), SymEngine::diff(inner, x));
+            const auto ratio = simplest_ratio(SymEngine::div(SymEngine::div(expr, factor), SymEngine::diff(inner, x)), x);
             if (depends_on(ratio, x)) {
                 continue;
             }
@@ -333,52 +636,214 @@ RCP<const Basic> substitution(const RCP<const Basic> &expr, const RCP<const Symb
             if (depends_on(outer, x)) {
                 continue;
             }
-            const auto antiderivative = integrate(outer, u, nullptr, depth + 1);
-            if (antiderivative.is_null()) {
-                continue;
-            }
-            const SymEngine::map_basic_basic back{{u, inner}};
-            return noted(
-                trace,
-                "u_substitution",
-                expr,
-                x,
-                SymEngine::mul(ratio, without_positive_abs(SymEngine::subs(antiderivative, back), x))
+            const auto result = integrate_in_new_variable(
+                "u_substitution", expr, x, ratio, outer, u, inner, trace, depth
             );
+            if (!result.is_null()) {
+                return result;
+            }
         }
     }
     return SymEngine::RCP<const Basic>();
 }
 
+// Without abs only where it is differentiated: the derivative of
+// log(abs(x))**2 is 2*log(abs(x))/x.
+RCP<const Basic> derivative_of(const RCP<const Basic> &u, const RCP<const Symbol> &x)
+{
+    if (SymEngine::is_a<SymEngine::Pow>(*u) && simplifies_by_differentiating(u)) {
+        const auto &power = SymEngine::down_cast<const SymEngine::Pow &>(*u);
+        const auto lower = SymEngine::pow(power.get_base(), SymEngine::sub(power.get_exp(), SymEngine::one));
+        return SymEngine::mul(SymEngine::mul(power.get_exp(), lower), derivative_of(power.get_base(), x));
+    }
+    return SymEngine::diff(without_abs(u, x), x);
+}
+
+// x*exp(sqrt(x)) and x/(1 + sqrt(x)) are simpler in u = sqrt(x).
+bool has_inner_root(const RCP<const Basic> &expr, const RCP<const Symbol> &x)
+{
+    const auto args = expr->get_args();
+    return std::any_of(args.begin(), args.end(), [&](const auto &arg) {
+        const bool is_root = SymEngine::is_a<SymEngine::Pow>(*arg) && depends_on(arg, x)
+            && SymEngine::is_a<SymEngine::Rational>(*SymEngine::down_cast<const SymEngine::Pow &>(*arg).get_exp());
+        return (is_root && !SymEngine::is_a<SymEngine::Mul>(*expr)) || has_inner_root(arg, x);
+    });
+}
+
 RCP<const Basic> by_parts(const RCP<const Basic> &expr, const RCP<const Symbol> &x, StepTrace *trace, int depth)
 {
+    if (is_fraction_of_polynomials(expr, x)) {
+        return SymEngine::RCP<const Basic>();
+    }
     const SymEngine::set_basic variables{x};
-    RCP<const Basic> polynomial = SymEngine::one;
-    RCP<const Basic> other = SymEngine::one;
-    for (const auto &factor : expr->get_args()) {
-        if (SymEngine::is_polynomial(*factor, variables)) {
-            polynomial = SymEngine::mul(polynomial, factor);
-        } else {
-            other = SymEngine::mul(other, factor);
-        }
+    const auto factors = SymEngine::is_a<SymEngine::Mul>(*expr) ? expr->get_args() : SymEngine::vec_basic{expr};
+    const auto inverse = std::find_if(factors.begin(), factors.end(), [&](const auto &factor) {
+        return depends_on(factor, x) && simplifies_by_differentiating(factor);
+    });
+    RCP<const Basic> u = SymEngine::one;
+    RCP<const Basic> dv = SymEngine::one;
+    for (auto factor = factors.begin(); factor != factors.end(); ++factor) {
+        const bool differentiated = inverse == factors.end() ? SymEngine::is_polynomial(**factor, variables)
+                                                             : factor == inverse;
+        auto &side = differentiated ? u : dv;
+        side = SymEngine::mul(side, *factor);
     }
-    if (!depends_on(polynomial, x) || !depends_on(other, x)) {
+    if (!depends_on(u, x) || (inverse == factors.end() && (!depends_on(dv, x) || has_inner_root(dv, x)))) {
         return SymEngine::RCP<const Basic>();
     }
-    const bool logarithm = SymEngine::is_a<SymEngine::Log>(*other);
-    const auto u = logarithm ? other : polynomial;
     std::vector<std::size_t> parts;
-    const auto v = integrate_part(logarithm ? polynomial : other, x, trace, depth, parts);
-    if (v.is_null()) {
+    const auto v = integrate_part(dv, x, trace, depth, parts);
+    // With another one of these functions in v, the integral left is no
+    // simpler, and integrating it by parts leads back here.
+    if (v.is_null() || (inverse != factors.end() && has_inverse_function(v, x))) {
         return SymEngine::RCP<const Basic>();
     }
+    const auto left = SymEngine::mul(derivative_of(u, x), v);
     const auto rest = integrate_part(
-        SymEngine::expand(SymEngine::mul(SymEngine::diff(without_abs(u, x), x), v)), x, trace, depth, parts
+        is_fraction_of_polynomials(left, x) ? left : SymEngine::expand(left), x, trace, depth, parts
     );
     if (rest.is_null()) {
         return SymEngine::RCP<const Basic>();
     }
-    return noted(trace, "integration_by_parts", expr, x, SymEngine::sub(SymEngine::mul(u, v), rest), parts);
+    return noted(trace, "integration_by_parts", expr, x, SymEngine::add(SymEngine::mul(u, v), distributed(SymEngine::minus_one, rest)), parts);
+}
+
+void note_factors(
+    StepTrace *trace,
+    const RCP<const Basic> &denominator,
+    const Factorization &factored,
+    const RCP<const Symbol> &x
+)
+{
+    if (trace != nullptr) {
+        const bool typed_as_product = SymEngine::is_a<SymEngine::Mul>(*denominator)
+            || SymEngine::is_a<SymEngine::Pow>(*denominator);
+        trace->add(
+            "factor_denominator",
+            typed_as_product ? str(denominator) : ordered(denominator, x),
+            factored.str(x),
+            true
+        );
+    }
+}
+
+// A fraction whose numerator has a lower degree than its denominator.
+RCP<const Basic> split_proper_fraction(
+    const RCP<const Basic> &top,
+    const RCP<const Basic> &denominator,
+    const RCP<const Symbol> &x,
+    StepTrace *trace
+)
+{
+    auto base = denominator;
+    long long exponent = 1;
+    if (SymEngine::is_a<SymEngine::Pow>(*denominator)) {
+        const auto &power = SymEngine::down_cast<const SymEngine::Pow &>(*denominator);
+        base = power.get_base();
+        if (!small_integer(power.get_exp(), exponent)) {
+            return SymEngine::RCP<const Basic>();
+        }
+    }
+    if (const auto factored = factorization(denominator, x)) {
+        const bool several = factored->factors.size() > 1;
+        if (several || factored->factors.front().exponent != exponent) {
+            const auto product = factored->product();
+            if (!SymEngine::eq(*product, *denominator)) {
+                note_factors(trace, denominator, *factored, x);
+            }
+            return several ? partial_fractions(top, *factored, x, trace) : SymEngine::div(top, product);
+        }
+    } else if (SymEngine::is_a<SymEngine::Mul>(*denominator)) {
+        return SymEngine::RCP<const Basic>();
+    }
+
+    const auto fraction = SymEngine::div(top, denominator);
+    RCP<const Basic> sum;
+    if (polynomial_degree(top, x) >= polynomial_degree(base, x)) {
+        // (2*x + 3)/(x + 1)**2 = 2/(x + 1) + 1/(x + 1)**2
+        const auto division = divide_polynomials(top, base, x, nullptr);
+        sum = SymEngine::add(
+            SymEngine::div(division.quotient, SymEngine::div(denominator, base)),
+            SymEngine::div(division.remainder, denominator)
+        );
+    } else if (const auto quadratic = as_quadratic(base, x)) {
+        const auto line = coefficients_of(top, x);
+        if (line.size() == 2) {
+            // (x + 3)/(x**2 + 2*x + 5), where (2*x + 2)/2 is the part that a
+            // substitution integrates.
+            const auto slope = SymEngine::expand(SymEngine::diff(base, x));
+            const auto part = SymEngine::expand(
+                SymEngine::mul(slope, SymEngine::div(line[1], SymEngine::mul(SymEngine::integer(2), quadratic->a)))
+            );
+            sum = SymEngine::add(
+                SymEngine::div(part, denominator),
+                SymEngine::div(SymEngine::expand(SymEngine::sub(top, part)), denominator)
+            );
+        } else if (exponent == 1 && !quadratic->never_zero()) {
+            // 1/(x**2 - 2), whose roots are only known as radicals.
+            const auto root = single_root(quadratic->discriminant);
+            const auto twice = SymEngine::mul(SymEngine::integer(2), quadratic->a);
+            Factorization factored{quadratic->a, {}};
+            for (const auto &each : {root, SymEngine::neg(root)}) {
+                const auto minus_zero = SymEngine::expand(SymEngine::div(SymEngine::sub(quadratic->b, each), twice));
+                factored.factors.push_back({SymEngine::add(x, minus_zero), 1});
+            }
+            note_factors(trace, denominator, factored, x);
+            return partial_fractions(top, factored, x, trace);
+        }
+    }
+    if (trace != nullptr && !sum.is_null() && !SymEngine::eq(*sum, *fraction)) {
+        trace->add("split_fraction", str(fraction), str(sum), true);
+    }
+    return sum;
+}
+
+// A fraction of polynomials, as a sum the rules above can integrate term by
+// term; null when it is not one, or is already as simple as it gets.
+RCP<const Basic> as_simpler_sum(const RCP<const Basic> &expr, const RCP<const Symbol> &x, StepTrace *trace)
+{
+    RCP<const Basic> numerator;
+    RCP<const Basic> denominator;
+    SymEngine::as_numer_denom(expr, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+    if (SymEngine::is_a<SymEngine::Mul>(*denominator)) {
+        for (const auto &factor : denominator->get_args()) {
+            if (!depends_on(factor, x)) {
+                numerator = SymEngine::div(numerator, factor);
+                denominator = SymEngine::div(denominator, factor);
+            }
+        }
+    }
+    RCP<const Basic> sum;
+    try {
+        const auto top = expand_polynomial(numerator, x);
+        const auto bottom = expand_polynomial(denominator, x);
+        if (!depends_on(bottom, x)) {
+            sum = SymEngine::expand(SymEngine::div(top, bottom));
+            if (trace != nullptr && !SymEngine::eq(*sum, *expr)) {
+                trace->add("expand", str(expr), str(sum), true);
+            }
+        } else if (polynomial_degree(top, x) < polynomial_degree(bottom, x)) {
+            sum = split_proper_fraction(top, denominator, x, trace);
+            const auto fraction = SymEngine::div(top, denominator);
+            if (sum.is_null() && !SymEngine::eq(*fraction, *expr)) {
+                // (x - 3/2)/(2*x - 3)**2, where a factor cancels.
+                sum = fraction;
+                if (trace != nullptr) {
+                    trace->add("cancel_common_factor", str(expr), str(sum), true);
+                }
+            }
+        } else {
+            auto division = divide_polynomials(top, bottom, x, nullptr);
+            sum = SymEngine::add(division.quotient, SymEngine::div(division.remainder, denominator));
+            if (trace != nullptr && !SymEngine::eq(*sum, *expr)) {
+                trace->add("polynomial_division", str(expr), str(sum), true);
+                trace->set_data(trace->size() - 1, std::move(division.data));
+            }
+        }
+    } catch (const SymEngine::NotImplementedError &) {
+        return SymEngine::RCP<const Basic>();
+    }
+    return sum.is_null() || SymEngine::eq(*sum, *expr) ? SymEngine::RCP<const Basic>() : sum;
 }
 
 // tan = sin/cos and sin(2*x) = 2*sin(x)*cos(x) are beyond SymEngine's
@@ -386,14 +851,22 @@ RCP<const Basic> by_parts(const RCP<const Basic> &expr, const RCP<const Symbol> 
 // symbolically must still match it at several sample points.
 bool agree_numerically(const RCP<const Basic> &a, const RCP<const Basic> &b)
 {
-    const double samples[] = {0.3183098862, 0.7071067812, 1.2247448714, -0.5772156649, 2.1972245773};
+    // Those after the fifth are for integrands that exist on a small part of
+    // the line, such as sqrt(1 - 9*x**2) or 1/sqrt(x**2 - 4).
+    const double samples[] = {
+        0.3183098862, 0.7071067812, 1.2247448714, -0.5772156649, 2.1972245773,
+        3.3166247904, 5.4772255751, -4.6904157598, 11.180339887, -9.4339811321, 0.0931694990, -0.1716067245,
+        0.2113248654, -0.3849001794, 0.5176380902, -0.8164965809, -1.3779643187, 1.7320508075, 0.0217944947,
+        -0.0316227766, 0.0571428571, -2.6457513110,
+    };
+    constexpr std::size_t count = std::size(samples);
     const auto symbols = SymEngine::free_symbols(*SymEngine::sub(a, b));
     int compared = 0;
-    for (std::size_t i = 0; i < 5; ++i) {
+    for (std::size_t i = 0; i < count && (i < 5 || compared < 3); ++i) {
         SymEngine::map_basic_basic at;
         auto k = i;
         for (const auto &symbol : symbols) {
-            at[symbol] = SymEngine::real_double(samples[k++ % 5]);
+            at[symbol] = SymEngine::real_double(samples[k++ % count]);
         }
         try {
             const auto left = SymEngine::eval_double(*substitute_real(a, at));
@@ -411,6 +884,101 @@ bool agree_numerically(const RCP<const Basic> &a, const RCP<const Basic> &b)
     return compared >= 3;
 }
 
+RCP<const Basic> integrate_by_formula(
+    const RCP<const Basic> &expr,
+    const RCP<const Symbol> &x,
+    StepTrace *trace,
+    int depth
+)
+{
+    const auto formula = integral_formula(expr, x);
+    if (!formula) {
+        return SymEngine::RCP<const Basic>();
+    }
+    if (formula->rest.is_null()) {
+        return noted(trace, formula->rule, expr, x, formula->direct);
+    }
+    if (SymEngine::eq(*formula->rest, *expr)) {
+        if (trace != nullptr) {
+            const auto times = SymEngine::neg(formula->factor);
+            const auto scale = SymEngine::eq(*times, *SymEngine::one) ? "" : wrap(str(times)) + "*";
+            const auto integral = integral_str(expr, x);
+            const auto returned = str(formula->direct) + " - " + scale + integral;
+            trace->add(formula->rule, integral, returned, true);
+        }
+        const auto result = SymEngine::expand(
+            SymEngine::div(formula->direct, SymEngine::sub(SymEngine::one, formula->factor))
+        );
+        return noted(trace, "solve_for_integral", expr, x, result);
+    }
+    std::vector<std::size_t> parts;
+    const auto rest = integrate_part(formula->rest, x, trace, depth, parts);
+    if (rest.is_null()) {
+        return rest;
+    }
+    return noted(
+        trace, formula->rule, expr, x, SymEngine::add(formula->direct, distributed(formula->factor, rest)), parts
+    );
+}
+
+RCP<const Basic> integrate_by_other_rules(
+    const RCP<const Basic> &expr,
+    const RCP<const Symbol> &x,
+    StepTrace *trace,
+    int depth
+)
+{
+    const auto from_formula = integrate_by_formula(expr, x, trace, depth);
+    if (!from_formula.is_null()) {
+        return from_formula;
+    }
+    const auto before = trace == nullptr ? 0 : trace->size();
+    if (SymEngine::is_a<SymEngine::Pow>(*expr)) {
+        const auto &power = SymEngine::down_cast<const SymEngine::Pow &>(*expr);
+        const auto quadratic = parametric_quadratic(power.get_base(), x);
+        if (quadratic && quadratic->has_roots && SymEngine::eq(*power.get_exp(), *SymEngine::minus_one)) {
+            const Factorization factored{
+                quadratic->leading,
+                {{SymEngine::sub(x, quadratic->root), 1}, {SymEngine::add(x, quadratic->root), 1}},
+            };
+            note_factors(trace, power.get_base(), factored, x);
+            return integrate(partial_fractions(SymEngine::one, factored, x, trace), x, trace, depth + 1);
+        }
+    }
+    if (const auto rewritten = rewritten_integrand(expr, x)) {
+        if (trace != nullptr) {
+            trace->add(rewritten->rule, str(expr), str(rewritten->integrand), true);
+        }
+        const auto result = integrate(rewritten->integrand, x, trace, depth + 1);
+        if (!result.is_null()) {
+            return result;
+        }
+    }
+    const auto u = new_variable(expr);
+    for (const auto &variable : new_variables(expr, x, u)) {
+        if (trace != nullptr) {
+            trace->truncate(before);
+        }
+        const auto result = integrate_in_new_variable(
+            "u_substitution", expr, x, variable.factor, variable.integrand, u, variable.inner, trace, depth
+        );
+        if (!result.is_null()) {
+            return result;
+        }
+    }
+    return SymEngine::RCP<const Basic>();
+}
+
+// The integrals one call has under way, or has given up on. Integration by
+// parts and changes of variable can lead back to one of them.
+struct Search
+{
+    SymEngine::set_basic tried;
+    int integrals = 0;
+};
+
+thread_local Search search;
+
 RCP<const Basic> integrate(
     const RCP<const Basic> &expr,
     const RCP<const Symbol> &x,
@@ -418,12 +986,44 @@ RCP<const Basic> integrate(
     int depth
 )
 {
-    // Integration by parts can lead back to the integral it started from, as
-    // x**2/(x + 1) does, so the recursion stops at a fixed depth.
     constexpr int max_depth = 32;
-    if (depth > max_depth) {
+    constexpr int max_integrals = 500;
+    if (depth > max_depth || ++search.integrals > max_integrals) {
         return SymEngine::RCP<const Basic>();
     }
+    const bool has_constant = [&] {
+        const auto args = SymEngine::is_a<SymEngine::Mul>(*expr) ? expr->get_args() : SymEngine::vec_basic{};
+        return std::any_of(args.begin(), args.end(), [&](const auto &arg) { return !depends_on(arg, x); });
+    }();
+    if (!depends_on(expr, x) || SymEngine::is_a<SymEngine::Add>(*expr) || has_constant) {
+        return integrate_by_basic_rules(expr, x, trace, depth);
+    }
+    static const auto any_variable = SymEngine::symbol("__mathsdk_any");
+    const auto key = SymEngine::subs(expr, {{x, any_variable}});
+    if (!search.tried.insert(key).second) {
+        return SymEngine::RCP<const Basic>();
+    }
+    const auto before = trace == nullptr ? 0 : trace->size();
+    auto result = integrate_by_basic_rules(expr, x, trace, depth);
+    if (result.is_null()) {
+        if (trace != nullptr) {
+            trace->truncate(before);
+        }
+        result = integrate_by_other_rules(expr, x, trace, depth);
+    }
+    if (!result.is_null()) {
+        search.tried.erase(key);
+    }
+    return result;
+}
+
+RCP<const Basic> integrate_by_basic_rules(
+    const RCP<const Basic> &expr,
+    const RCP<const Symbol> &x,
+    StepTrace *trace,
+    int depth
+)
+{
     if (!depends_on(expr, x)) {
         return noted(trace, "constant_rule", expr, x, SymEngine::mul(expr, x));
     }
@@ -465,7 +1065,11 @@ RCP<const Basic> integrate(
         }
         if (SymEngine::eq(*constant_part, *SymEngine::one)) {
             const auto substituted = substitution(expr, x, trace, depth);
-            return substituted.is_null() ? by_parts(expr, x, trace, depth) : substituted;
+            if (!substituted.is_null()) {
+                return substituted;
+            }
+            const auto sum = as_simpler_sum(expr, x, trace);
+            return sum.is_null() ? by_parts(expr, x, trace, depth) : integrate(sum, x, trace, depth + 1);
         }
         std::vector<std::size_t> parts;
         const auto variable_integral = integrate_part(variable_part, x, trace, depth, parts);
@@ -477,17 +1081,35 @@ RCP<const Basic> integrate(
             "constant_multiple",
             expr,
             x,
-            SymEngine::mul(constant_part, variable_integral),
+            distributed(constant_part, variable_integral),
             parts
         );
     }
 
     if (SymEngine::is_a<SymEngine::Pow>(*expr)) {
         const auto &pow_expr = SymEngine::down_cast<const SymEngine::Pow &>(*expr);
-        return integrate_pow(expr, pow_expr.get_base(), pow_expr.get_exp(), x, trace);
+        const auto integral = integrate_pow(expr, pow_expr.get_base(), pow_expr.get_exp(), x, trace);
+        if (!integral.is_null()) {
+            return integral;
+        }
+        if (simplifies_by_differentiating(expr)) {
+            const auto changed = linear_change(expr, x, trace, depth);
+            return changed.is_null() ? by_parts(expr, x, trace, depth) : changed;
+        }
+        const auto reduced = quadratic_reduction(expr, x, trace, depth);
+        if (!reduced.is_null()) {
+            return reduced;
+        }
+        const auto sum = as_simpler_sum(expr, x, trace);
+        return sum.is_null() ? sum : integrate(sum, x, trace, depth + 1);
     }
 
-    return integrate_one_arg_function(expr, x, trace);
+    const auto integral = integrate_one_arg_function(expr, x, trace);
+    if (!integral.is_null() || !simplifies_by_differentiating(expr)) {
+        return integral;
+    }
+    const auto changed = linear_change(expr, x, trace, depth);
+    return changed.is_null() ? by_parts(expr, x, trace, depth) : changed;
 }
 
 } // namespace
@@ -498,6 +1120,7 @@ SymEngine::RCP<const SymEngine::Basic> try_integrate(
     StepTrace *trace
 )
 {
+    search = Search();
     const auto candidate = integrate(expr, variable, trace, 0);
     if (candidate.is_null()) {
         return candidate;

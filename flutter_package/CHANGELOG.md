@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.8.0
+
+- **New `polynomialDivision` and `polynomialDivisionWithSteps`** (raw calls
+  `dividePolynomials` and `dividePolynomialsSteps`): the quotient and the
+  remainder of two polynomials.
+- **New `MathLongDivision`** in `MathStep.data`, with the layout of a long
+  division. It comes in every `polynomial_division` step, also when solving
+  an equation or an integral. An exhaustive `switch` over `MathStepData`
+  needs a case for it.
+- **Integrals up to infinity:** `integral` takes `oo` and `-oo` as bounds, and
+  bounds where the integrand is undefined. `exp(-x)` from `0` to `oo` is `1`.
+- **New `MathSdkDivergentIntegralException`**, a `MathSdkException` that
+  `integralWithSteps` and `integralSteps` throw when a definite integral
+  diverges. Its `steps` show the point, the antiderivative and its limit. An
+  integrand that is not real between the bounds, such as `sqrt(x)` from `-1`
+  to `1`, still throws a plain `MathSdkException`, and `integral` throws the
+  same one for both.
+- **New `MathSingularPoint` and `MathOneSidedLimit`** in `MathStep.data`: the
+  point where the integral diverges, and the limit of the antiderivative. An
+  exhaustive `switch` over `MathStepData` needs a case for each.
+- **More integrals:** quotients of polynomials such as `x^2/(x + 1)`, partial
+  fractions such as `1/(x*(x + 1))`, logarithms and inverse functions such as
+  `log(x)^2`, `atan(x)` and `x*asin(x)`, powers and products of trigonometric
+  and hyperbolic functions, `exp(x)*sin(x)`, and roots such as
+  `sqrt(4 - x^2)`.
+- **Changes of variable with their own steps:** `change_variable` introduces
+  `u`, and the steps after it are in `u` until the substitution that comes
+  back to `x`. Code that shows the steps should expect a variable that is not
+  in the problem.
+- **More limits:** `log(x)/x`, `(1 + 1/x)^x` and `atan(x)` at `oo`, or
+  `x*log(x)` at `0` from the right.
+- New rules in the steps: `divide_leading_terms`, `multiply_by_divisor`,
+  `subtract_product`, `split_fraction`, `limit_at_upper_bound`,
+  `limit_at_lower_bound`, `factor_denominator`, `partial_fractions_form`,
+  `find_coefficients`, `partial_fractions`, `complete_square`,
+  `reduction_formula`, `change_variable`, `cyclic_by_parts`,
+  `solve_for_integral`, `pythagorean_identity`, `product_to_sum`,
+  `exponential_form`, `inverse_hyperbolic_rule`, `singular_point`,
+  `limit_at_singular_point` and `integral_diverges`. `expand`,
+  `polynomial_division`, `clear_denominators`, `cancel_common_factor`,
+  `power_reduction` and `hyperbolic_rule` now also appear in integrals.
+- **Changed:** an absolute value is written `abs(x - 1)`, where it was
+  `abs(-x + 1)`.
+- **Changed:** a definite integral without a known antiderivative reports a
+  pole or a stretch where it is not real as `MATHSDK_STATUS_DOMAIN_ERROR`,
+  where it was `MATHSDK_STATUS_NOT_IMPLEMENTED`: `exp(x)/x` from `-1` to `1`.
+- **Fixed:** the app no longer closes when an absolute value has an irrational
+  value at the point of a limit, a series or an integral: `abs(x + pi)` at
+  `2`.
+- **Fixed:** inequalities such as `x^4 - x^2 - 1 > 0` closed the app or had a
+  wrong solution. Those whose roots have no exact real form, such as
+  `x^4 - x^3 + 5*x^2 + 3*x - 3 <= 0`, throw `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+
 ## 0.7.1
 
 ### Fixed

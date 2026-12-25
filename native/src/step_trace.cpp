@@ -85,10 +85,36 @@ struct PrinterOrder {
 // SymEngine writes sums constant first (`-4 + 15*x`); a polynomial reads
 // highest power first and constant last (`15*x - 4`), as written by hand.
 // Any other sum keeps SymEngine's order, so `1 - 2*sqrt(2)` stays as is.
+// Whether the highest power of a polynomial, or the first term with a symbol
+// of any other sum, has a minus sign.
+bool starts_negative(const Expr &expr)
+{
+    if (!SymEngine::is_a<SymEngine::Add>(*expr)) {
+        return false;
+    }
+    bool negative = false;
+    int highest = 0;
+    for (const auto &term : printed_terms(expr)) {
+        const auto degree = SymEngine::is_a_Number(*term) ? 0 : monomial_degree(*term);
+        if (!SymEngine::free_symbols(*term).empty() && (highest == 0 || degree > highest)) {
+            highest = degree;
+            negative = SymEngine::could_extract_minus(*term);
+        }
+    }
+    return negative;
+}
+
 class SchoolPrinter : public SymEngine::BaseVisitor<SchoolPrinter, SymEngine::StrPrinter>
 {
 public:
     using SymEngine::StrPrinter::bvisit;
+
+    // abs(-x + 1) is how SymEngine keeps abs(x - 1).
+    void bvisit(const SymEngine::Abs &x)
+    {
+        str_ = "abs(" + apply(starts_negative(x.get_arg()) ? distributed(SymEngine::minus_one, x.get_arg()) : x.get_arg())
+            + ")";
+    }
 
     void bvisit(const SymEngine::Add &x)
     {
@@ -163,6 +189,33 @@ void collect_school_rewrites(const SymEngine::Basic &expr, SymEngine::map_basic_
     }
 }
 
+} // namespace
+
+// SymEngine keeps tan(1 + 2*(-1/2 + pi/4 + h)) and ((sqrt(5) + h)**2 - 5)**-1
+// as written, so the series would not see that it is tan(pi/2 + 2*h), or that
+// the denominator is 0 at h = 0.
+Expr with_expanded_arguments(const Expr &expr)
+{
+    if (SymEngine::is_a_sub<SymEngine::OneArgFunction>(*expr)) {
+        const auto &function = SymEngine::down_cast<const SymEngine::OneArgFunction &>(*expr);
+        return function.create(SymEngine::expand(with_expanded_arguments(function.get_arg())));
+    }
+    if (SymEngine::is_a<SymEngine::Pow>(*expr)) {
+        const auto &power = SymEngine::down_cast<const SymEngine::Pow &>(*expr);
+        return SymEngine::pow(
+            SymEngine::expand(with_expanded_arguments(power.get_base())), with_expanded_arguments(power.get_exp())
+        );
+    }
+    SymEngine::map_basic_basic children;
+    for (const auto &arg : expr->get_args()) {
+        const auto expanded = with_expanded_arguments(arg);
+        if (!SymEngine::eq(*expanded, *arg)) {
+            children[arg] = expanded;
+        }
+    }
+    return children.empty() ? expr : SymEngine::subs(expr, children);
+}
+
 // SymEngine takes only perfect roots out of a square root and leaves the
 // logarithm of a power alone, so `sqrt(72)` and `log(8)/log(2)` stay as
 // typed; schools write `6*sqrt(2)` and `3`.
@@ -172,6 +225,9 @@ Expr in_school_form(const Expr &expr)
     collect_school_rewrites(*expr, rewrites);
     return rewrites.empty() ? expr : SymEngine::subs(expr, rewrites);
 }
+
+namespace
+{
 
 bool has_trig(const SymEngine::Basic &expr)
 {
@@ -391,6 +447,11 @@ void StepTrace::append(const StepTrace &other)
     }
 }
 
+void StepTrace::truncate(std::size_t size)
+{
+    steps_.erase(steps_.begin() + static_cast<std::ptrdiff_t>(size), steps_.end());
+}
+
 std::size_t StepTrace::size() const
 {
     return steps_.size();
@@ -475,6 +536,18 @@ std::vector<Expr> printed_terms(const Expr &sum)
         terms.push_back(SymEngine::mul(add.get_dict().at(key), key));
     }
     return terms;
+}
+
+Expr distributed(const Expr &number, const Expr &sum)
+{
+    if (!SymEngine::is_a_Number(*number) || !SymEngine::is_a<SymEngine::Add>(*sum)) {
+        return SymEngine::mul(number, sum);
+    }
+    Expr out = SymEngine::zero;
+    for (const auto &term : sum->get_args()) {
+        out = SymEngine::add(out, SymEngine::mul(number, term));
+    }
+    return out;
 }
 
 bool perfect_power(const Expr &value, long long &base, int &exponent)
@@ -618,6 +691,46 @@ std::string matrix_str(const SymEngine::DenseMatrix &matrix)
 std::string derivative_str(const Expr &f, const Var &x)
 {
     return "Derivative(" + str(f) + ", " + x->get_name() + ")";
+}
+
+namespace
+{
+
+// Where the inside of an abs is not zero at x = 0, abs is the inside or its
+// opposite.
+Expr with_signs_at_zero(const Expr &f, const Var &x)
+{
+    SymEngine::map_basic_basic simpler;
+    for (const auto &arg : f->get_args()) {
+        const auto each = with_signs_at_zero(arg, x);
+        if (!SymEngine::eq(*each, *arg)) {
+            simpler[arg] = each;
+        }
+    }
+    const auto inside = simpler.empty() ? f : SymEngine::subs(f, simpler);
+    if (!SymEngine::is_a<SymEngine::Abs>(*inside) || !SymEngine::has_symbol(*inside, *x)) {
+        return inside;
+    }
+    const auto arg = SymEngine::down_cast<const SymEngine::Abs &>(*inside).get_arg();
+    const auto at_zero = SymEngine::expand(SymEngine::subs(arg, {{x, SymEngine::zero}}));
+    if (SymEngine::eq(*at_zero, *SymEngine::zero)) {
+        return inside;
+    }
+    if (!SymEngine::free_symbols(*at_zero).empty() || !is_finite_value(at_zero)) {
+        throw SymEngine::NotImplementedError("the sign inside an absolute value is unknown");
+    }
+    const auto value = SymEngine::eval_complex_double(*at_zero);
+    if (std::abs(value.real()) < 1e-9 || std::abs(value.imag()) > 1e-12 * std::abs(value.real())) {
+        throw SymEngine::NotImplementedError("the sign inside an absolute value is unknown");
+    }
+    return value.real() > 0 ? arg : SymEngine::expand(SymEngine::neg(arg));
+}
+
+} // namespace
+
+SymEngine::RCP<const SymEngine::UnivariateSeries> series_at_zero(const Expr &f, const Var &x, unsigned precision)
+{
+    return SymEngine::UnivariateSeries::series(with_signs_at_zero(f, x), x->get_name(), precision);
 }
 
 std::string integral_str(const Expr &f, const Var &x)

@@ -65,7 +65,9 @@ class MathSdkBindings {
   /// `math_sdk_<operation>`, writes the exact same `out_result` and returns the
   /// same status, and on success also writes `out_steps`: a JSON array of
   /// `{"rule", "before", "after"}` objects describing how the result was
-  /// reached, in order. Free it with `math_sdk_free_string`. A step that applies
+  /// reached, in order. Free it with `math_sdk_free_string`. On an error
+  /// `out_steps` is null, except in `math_sdk_integral_steps` for an integral
+  /// that diverges. A step that applies
   /// an operation to both sides of an equation (`subtract_both_sides`,
   /// `add_both_sides`, `multiply_both_sides`, `divide_both_sides`) also carries
   /// an `operand` naming what was applied, such as `"9"`, and the substitutions
@@ -548,6 +550,13 @@ class MathSdkBindings {
             )
           >();
 
+  /// Writes the limit as `variable` approaches `target`: an expression, `oo` or
+  /// `-oo`. The target may be `oo` or `-oo` too. `direction` is -1 from the left,
+  /// 0 from both sides and 1 from the right, and is ignored at an infinity. A
+  /// limit that does not exist, because the two sides differ or because the
+  /// function keeps oscillating, is MATHSDK_STATUS_DOMAIN_ERROR. One that changes
+  /// with the sign of a parameter, such as `exp(a*x)` at `oo`, is
+  /// MATHSDK_STATUS_NOT_IMPLEMENTED.
   MathSdkStatus math_sdk_limit(
     ffi.Pointer<ffi.Char> expression,
     ffi.Pointer<ffi.Char> variable,
@@ -642,6 +651,49 @@ class MathSdkBindings {
         )
       >();
 
+  /// Writes an antiderivative and `+ C` when both bounds are null, and a value
+  /// otherwise. A bound may be `oo` or `-oo`, or a point where the integrand is
+  /// undefined, such as `0` for `log(x)`: the steps then have a limit of the
+  /// antiderivative (`limit_at_upper_bound`, `limit_at_lower_bound`) in place of
+  /// its value (`evaluate_upper_bound`, `evaluate_lower_bound`). An integral that
+  /// diverges or runs where the integrand is not real is
+  /// MATHSDK_STATUS_DOMAIN_ERROR.
+  ///
+  /// When it diverges, and only then, `math_sdk_integral_steps` writes `out_steps`
+  /// along with that status:
+  /// - `singular_point`, `2*x - 6 = 0` to `x = 3`, with `data.point` and
+  ///   `data.position`: `inside`, `lower_bound` or `upper_bound`. It is left out
+  ///   at `oo` and `-oo`.
+  /// - The steps of the antiderivative and its limit from one side, enough for the
+  ///   integral to diverge: `limit_at_singular_point`, `limit_at_lower_bound` or
+  ///   `limit_at_upper_bound`, with `data.point`, `data.direction` as in
+  ///   `math_sdk_limit` and `data.value`, which is null when the limit does not
+  ///   exist. They are left out when there is no antiderivative or its limit is
+  ///   unknown.
+  /// - `integral_diverges`, from the integral to `Diverges`, with `data.point` and
+  ///   `data.position`.
+  ///
+  /// An integrand outside the table of rules is rewritten until the table covers
+  /// it, and the steps say how:
+  /// - `polynomial_division`, `split_fraction`, `expand`, `complete_square` and
+  ///   `cancel_common_factor`.
+  /// - Partial fractions: `factor_denominator`, `partial_fractions_form`,
+  ///   `clear_denominators`, `find_coefficients` and `partial_fractions`.
+  /// - `power_reduction`, `pythagorean_identity`, `product_to_sum` and
+  ///   `exponential_form`, which writes `sinh(x)` with `exp(x)`.
+  /// - `change_variable`, from `u = 6*x + 1` to `(1/6)*Integral(atan(u), u)`. The
+  ///   steps that follow are in `u`, up to the `linear_substitution` or
+  ///   `u_substitution` that comes back to `x`. A change that takes a single step
+  ///   has only the latter. The new variable is the first of `u`, `t`, `w`, `v`
+  ///   and `s` that is not in the integrand.
+  /// - `cyclic_by_parts`, whose `after` has the same integral again, as
+  ///   `exp(x)*sin(x) - exp(x)*cos(x) - Integral(exp(x)*sin(x), x)`, and
+  ///   `solve_for_integral`, which solves for it.
+  ///
+  /// MATHSDK_STATUS_NOT_IMPLEMENTED covers the integrals without an elementary
+  /// antiderivative, such as the one of `exp(x**2)`, and some that have one, such
+  /// as those of `1/(x**4 + 1)` and `1/(x**3 - 2)`: their denominators have no
+  /// factors with rational coefficients.
   MathSdkStatus math_sdk_integral(
     ffi.Pointer<ffi.Char> expression,
     ffi.Pointer<ffi.Char> variable,
@@ -1472,6 +1524,112 @@ class MathSdkBindings {
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
         )
       >();
+
+  /// Writes the quotient and the remainder of `dividend` by `divisor`,
+  /// polynomials in `variable`: `{"quotient": "x - 1", "remainder": "1"}` for
+  /// `x**2` by `x + 1`. Coefficients may be fractions, radicals or parameters;
+  /// a parameter that leads the divisor is taken as nonzero. The zero
+  /// polynomial as divisor is MATHSDK_STATUS_DIVISION_BY_ZERO. Decimals, other
+  /// functions, a divisor led by a sum such as `(a + 1)*x`, and a degree above
+  /// 64 are MATHSDK_STATUS_NOT_IMPLEMENTED.
+  ///
+  /// The steps are those of long division: in each round, the next term of the
+  /// quotient (`divide_leading_terms`), that term times the divisor
+  /// (`multiply_by_divisor`) and what is left (`subtract_product`), and a last
+  /// `polynomial_division` with the quotient and the remainder over the divisor.
+  ///
+  /// `polynomial_division`, also in an integral and in an equation solved by
+  /// its rational roots, carries the whole layout in `data`: the coefficients
+  /// of `dividend`, `divisor` and `quotient`, highest power first, and `rounds`,
+  /// one object each with the `product` that is subtracted and the `rest`. Both
+  /// have one entry per column of the dividend, `null` where nothing is written.
+  MathSdkStatus math_sdk_divide_polynomials(
+    ffi.Pointer<ffi.Char> dividend,
+    ffi.Pointer<ffi.Char> divisor,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_divide_polynomials(
+        dividend,
+        divisor,
+        variable,
+        out_result,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_divide_polynomialsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_divide_polynomials');
+  late final _math_sdk_divide_polynomials =
+      _math_sdk_divide_polynomialsPtr
+          .asFunction<
+            int Function(
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            )
+          >();
+
+  MathSdkStatus math_sdk_divide_polynomials_steps(
+    ffi.Pointer<ffi.Char> dividend,
+    ffi.Pointer<ffi.Char> divisor,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_divide_polynomials_steps(
+        dividend,
+        divisor,
+        variable,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_divide_polynomials_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_divide_polynomials_steps');
+  late final _math_sdk_divide_polynomials_steps =
+      _math_sdk_divide_polynomials_stepsPtr
+          .asFunction<
+            int Function(
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            )
+          >();
 
   void math_sdk_free_string(ffi.Pointer<ffi.Char> value) {
     return _math_sdk_free_string(value);

@@ -4,6 +4,9 @@ import 'package:test/test.dart';
 void main() {
   late MathSdk sdk;
 
+  MathStepData? dataOf(List<MathStep> steps, String rule) =>
+      steps.firstWhere((step) => step.rule == rule).data;
+
   setUpAll(() {
     sdk = MathSdk.open();
   });
@@ -147,9 +150,6 @@ void main() {
     });
 
     test('steps carry their data as typed values', () {
-      MathStepData? dataOf(List<MathStep> steps, String rule) =>
-          steps.firstWhere((step) => step.rule == rule).data;
-
       final (_, quadratic) = sdk.solveRootsWithSteps(
         equation: 'x^2 - 5*x + 6 = 0',
         variable: 'x',
@@ -241,6 +241,41 @@ void main() {
           (data) => data.angle,
           'angle',
           '(2/3)*pi',
+        ),
+      );
+    });
+
+    test('a long division carries its layout', () {
+      final (_, division) = sdk.polynomialDivisionWithSteps(
+        dividend: 'x^3 - 2*x^2 + 4',
+        divisor: 'x^2 + 1',
+        variable: 'x',
+      );
+      final layout = division.last.data! as MathLongDivision;
+      expect(layout.dividend, ['1', '-2', '0', '4']);
+      expect(layout.divisor, ['1', '0', '1']);
+      expect(layout.quotient, ['1', '-2']);
+      expect(layout.rounds.first.product, ['1', '0', '1', null]);
+      expect(layout.rounds.first.rest, [null, '-2', '-1', '4']);
+      expect(layout.rounds.last.product, [null, '-2', '0', '-2']);
+      expect(layout.rounds.last.rest, [null, null, '-1', '6']);
+
+      final (_, integral) = sdk.integralWithSteps(
+        expression: 'x^2/(x + 1)',
+        variable: 'x',
+      );
+      expect(integral.first.data, isA<MathLongDivision>());
+
+      final (_, roots) = sdk.solveRootsWithSteps(
+        equation: 'x^3 - 6*x^2 + 11*x - 6 = 0',
+        variable: 'x',
+      );
+      expect(
+        dataOf(roots, 'polynomial_division'),
+        isA<MathLongDivision>().having(
+          (data) => data.dividend,
+          'dividend',
+          ['1', '-6', '11', '-6'],
         ),
       );
     });
@@ -430,6 +465,31 @@ void main() {
         (prime: 5, exponent: 1),
       ]);
       expect(sdk.primeFactorization('1'), isEmpty);
+    });
+
+    test('polynomialDivision returns the quotient and the remainder', () {
+      expect(
+        sdk.polynomialDivision(
+          dividend: 'x^2',
+          divisor: 'x + 1',
+          variable: 'x',
+        ),
+        (quotient: 'x - 1', remainder: '1'),
+      );
+      expect(
+        () => sdk.polynomialDivision(
+          dividend: 'x^2',
+          divisor: '0',
+          variable: 'x',
+        ),
+        throwsA(
+          isA<MathSdkException>().having(
+            (e) => e.status,
+            'status',
+            MathSdkStatus.MATHSDK_STATUS_DIVISION_BY_ZERO,
+          ),
+        ),
+      );
     });
 
     test('matrix parses dimensions and entries', () {
@@ -623,6 +683,171 @@ void main() {
       ]);
       expect([for (final step in steps) step.operand], ['2', '2', '3', null]);
       expect(steps.last.after, '2**2*3');
+    });
+
+    test('polynomial division goes one term of the quotient at a time', () {
+      final (result, steps) = sdk.polynomialDivisionWithSteps(
+        dividend: 'x^2',
+        divisor: 'x + 1',
+        variable: 'x',
+      );
+      expect(result, (quotient: 'x - 1', remainder: '1'));
+      expect(rules(steps), [
+        'divide_leading_terms',
+        'multiply_by_divisor',
+        'subtract_product',
+        'divide_leading_terms',
+        'multiply_by_divisor',
+        'subtract_product',
+        'polynomial_division',
+      ]);
+    });
+
+    test('improper integral takes a limit at the infinite bound', () {
+      final (result, steps) = sdk.integralWithSteps(
+        expression: 'exp(-x)',
+        variable: 'x',
+        lowerBound: '0',
+        upperBound: 'oo',
+      );
+      expect(result, '1');
+      expect(
+        rules(steps),
+        containsAllInOrder([
+          'limit_at_upper_bound',
+          'evaluate_lower_bound',
+          'subtract_bounds',
+        ]),
+      );
+    });
+
+    test('an integral by partial fractions finds its coefficients', () {
+      final (result, steps) = sdk.integralWithSteps(
+        expression: '1/(x^2 + x)',
+        variable: 'x',
+      );
+      expect(result, 'log(abs(x)) - log(abs(x + 1)) + C');
+      expect(
+        rules(steps),
+        containsAllInOrder([
+          'factor_denominator',
+          'partial_fractions_form',
+          'clear_denominators',
+          'find_coefficients',
+          'partial_fractions',
+          'sum_rule',
+        ]),
+      );
+      final found = steps.firstWhere(
+        (step) => step.rule == 'find_coefficients',
+      );
+      expect(found.after, 'A = 1, B = -1');
+    });
+
+    test('a change of variable has its steps in the new variable', () {
+      final (_, steps) = sdk.integralWithSteps(
+        expression: 'atan(6*x + 1)',
+        variable: 'x',
+      );
+      expect(steps.first.rule, 'change_variable');
+      expect(steps.first.before, 'u = 6*x + 1');
+      expect(steps.first.after, '(1/6)*Integral(atan(u), u)');
+      final back = steps[steps.length - 2];
+      expect(back.rule, 'linear_substitution');
+      expect(back.before, 'Integral(atan(6*x + 1), x)');
+      expect(back.parts, [steps.length - 3]);
+    });
+
+    MathSdkException failure(String expression, String lower, String upper) {
+      try {
+        sdk.integralWithSteps(
+          expression: expression,
+          variable: 'x',
+          lowerBound: lower,
+          upperBound: upper,
+        );
+      } on MathSdkException catch (error) {
+        return error;
+      }
+      fail('$expression from $lower to $upper has a value');
+    }
+
+    test('an integral that diverges says where and why', () {
+      final error = failure('(x+1)/(2*x-6)', '6', '2');
+      expect(error.status, MathSdkStatus.MATHSDK_STATUS_DOMAIN_ERROR);
+      final steps = (error as MathSdkDivergentIntegralException).steps;
+
+      expect(steps.first.rule, 'singular_point');
+      expect(steps.first.before, '2*x - 6 = 0');
+      expect(steps.first.after, 'x = 3');
+      expect(
+        steps.first.data,
+        isA<MathSingularPoint>()
+            .having((data) => data.point, 'point', '3')
+            .having(
+              (data) => data.position,
+              'position',
+              MathPointPosition.inside,
+            ),
+      );
+      final limit = steps[steps.length - 2];
+      expect(limit.rule, 'limit_at_singular_point');
+      expect(limit.before, 'Limit((1/2)*x + 2*log(abs(2*x - 6)), x, 3)');
+      expect(
+        limit.data,
+        isA<MathOneSidedLimit>()
+            .having((data) => data.point, 'point', '3')
+            .having((data) => data.direction, 'direction', 1)
+            .having((data) => data.value, 'value', '-oo'),
+      );
+      expect(steps.last.rule, 'integral_diverges');
+      expect(steps.last.after, 'Diverges');
+      expect(steps.last.data, isA<MathSingularPoint>());
+    });
+
+    test('an integral that diverges at a bound or without a limit', () {
+      List<MathStep> stepsOf(String expression, String lower, String upper) =>
+          (failure(expression, lower, upper)
+                  as MathSdkDivergentIntegralException)
+              .steps;
+
+      expect(
+        stepsOf('1/x', '0', '1').first.data,
+        isA<MathSingularPoint>().having(
+          (data) => data.position,
+          'position',
+          MathPointPosition.lowerBound,
+        ),
+      );
+      expect(
+        stepsOf('1/x', '1', 'oo').last.data,
+        isA<MathSingularPoint>()
+            .having((data) => data.point, 'point', 'oo')
+            .having(
+              (data) => data.position,
+              'position',
+              MathPointPosition.upperBound,
+            ),
+      );
+      final oscillating = stepsOf('sin(x)', '0', 'oo');
+      expect(
+        oscillating[oscillating.length - 2].data,
+        isA<MathOneSidedLimit>().having((data) => data.value, 'value', isNull),
+      );
+      expect(rules(stepsOf('exp(x)/x', '-1', '1')), [
+        'singular_point',
+        'integral_diverges',
+      ]);
+    });
+
+    test('an integrand that is not real is not a divergent integral', () {
+      final error = failure('sqrt(x)', '-1', '1');
+      expect(error.status, MathSdkStatus.MATHSDK_STATUS_DOMAIN_ERROR);
+      expect(error, isNot(isA<MathSdkDivergentIntegralException>()));
+      expect(
+        failure('exp(x^2)', '0', '1').status,
+        MathSdkStatus.MATHSDK_STATUS_NOT_IMPLEMENTED,
+      );
     });
 
     test('definite integral evaluates both bounds', () {

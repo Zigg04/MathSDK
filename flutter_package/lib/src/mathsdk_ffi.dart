@@ -640,6 +640,38 @@ final class MathSdk {
     );
   }
 
+  String dividePolynomials({
+    required String dividend,
+    required String divisor,
+    required String variable,
+  }) {
+    final nativeDividend = dividend.toNativeChar();
+    final nativeDivisor = divisor.toNativeChar();
+    final nativeVariable = variable.toNativeChar();
+    final resultOut = calloc<Pointer<Char>>();
+    final errorOut = calloc<Pointer<Char>>();
+
+    try {
+      final status = _bindings.math_sdk_divide_polynomials(
+        nativeDividend,
+        nativeDivisor,
+        nativeVariable,
+        resultOut,
+        errorOut,
+      );
+      _throwIfError(status, errorOut);
+      return resultOut.value.readDartString();
+    } finally {
+      _bindings.math_sdk_free_string(resultOut.value);
+      _bindings.math_sdk_free_string(errorOut.value);
+      calloc.free(nativeDividend);
+      calloc.free(nativeDivisor);
+      calloc.free(nativeVariable);
+      calloc.free(resultOut);
+      calloc.free(errorOut);
+    }
+  }
+
   /// [substitute], plus a JSON trace of the steps taken.
   ///
   /// Every `*Steps` method returns exactly what its plain counterpart
@@ -752,6 +784,9 @@ final class MathSdk {
   );
 
   /// [integral], plus a JSON trace of the integration rules applied.
+  ///
+  /// Throws a [MathSdkDivergentIntegralException] when the definite integral
+  /// diverges.
   (String result, String stepsJson) integralSteps({
     required String expression,
     required String variable,
@@ -869,6 +904,23 @@ final class MathSdk {
             ),
       );
 
+  (String result, String stepsJson) dividePolynomialsSteps({
+    required String dividend,
+    required String divisor,
+    required String variable,
+  }) => _withSteps(
+    [dividend, divisor, variable],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_divide_polynomials_steps(
+          args[0],
+          args[1],
+          args[2],
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
+  );
+
   (String result, String stepsJson) _withSteps(
     List<String?> arguments,
     MathSdkStatus Function(
@@ -888,6 +940,13 @@ final class MathSdk {
 
     try {
       final status = call(nativeArgs, resultOut, stepsOut, errorOut);
+      if (status == MathSdkStatus.MATHSDK_STATUS_DOMAIN_ERROR &&
+          stepsOut.value != nullptr) {
+        throw MathSdkDivergentIntegralException(
+          message: errorOut.value.readDartString(),
+          stepsJson: stepsOut.value.readDartString(),
+        );
+      }
       _throwIfError(status, errorOut);
       return (
         resultOut.value.readDartString(),

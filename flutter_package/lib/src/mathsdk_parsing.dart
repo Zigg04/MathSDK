@@ -236,6 +236,62 @@ final class MathReferenceAngle extends MathStepData {
   final String angle;
 }
 
+/// The layout of a long division, as coefficients with the highest power
+/// first.
+final class MathLongDivision extends MathStepData {
+  const MathLongDivision({
+    required this.dividend,
+    required this.divisor,
+    required this.quotient,
+    required this.rounds,
+  });
+
+  final List<String> dividend;
+  final List<String> divisor;
+  final List<String> quotient;
+
+  /// The product subtracted in each round and what is left, with one entry per
+  /// column of [dividend] and `null` where nothing is written.
+  final List<({List<String?> product, List<String?> rest})> rounds;
+}
+
+enum MathPointPosition { lowerBound, inside, upperBound }
+
+/// Where a definite integral diverges. It comes in `singular_point`, the
+/// point where the integrand is undefined, and in `integral_diverges`, where
+/// [point] may also be `oo` or `-oo`.
+final class MathSingularPoint extends MathStepData {
+  const MathSingularPoint({required this.point, required this.position});
+
+  final String point;
+  final MathPointPosition position;
+}
+
+/// The limit of an antiderivative in `limit_at_lower_bound`,
+/// `limit_at_upper_bound` and `limit_at_singular_point`.
+final class MathOneSidedLimit extends MathStepData {
+  const MathOneSidedLimit({
+    required this.point,
+    required this.direction,
+    required this.value,
+  });
+
+  final String point;
+
+  /// `-1` from the left and `1` from the right, as in [MathSdk.limit]; `0` at
+  /// an infinity.
+  final int direction;
+
+  /// `oo` or `-oo` when the integral diverges, and `null` when the limit does
+  /// not exist because the function keeps oscillating.
+  final String? value;
+}
+
+/// The parsed steps of an integral that diverges.
+extension MathSdkDivergentIntegralSteps on MathSdkDivergentIntegralException {
+  List<MathStep> get steps => _decodeSteps(stepsJson, 'integralSteps');
+}
+
 /// Typed accessors over the raw strings the native ABI returns.
 ///
 /// The methods on [MathSdk] hand back exactly what the C ABI produced, which
@@ -438,6 +494,38 @@ extension MathSdkTyped on MathSdk {
     );
   }
 
+  ({String quotient, String remainder}) polynomialDivision({
+    required String dividend,
+    required String divisor,
+    required String variable,
+  }) {
+    return _decodeDivision(
+      dividePolynomials(
+        dividend: dividend,
+        divisor: divisor,
+        variable: variable,
+      ),
+      'dividePolynomials',
+    );
+  }
+
+  (({String quotient, String remainder}) result, List<MathStep> steps)
+  polynomialDivisionWithSteps({
+    required String dividend,
+    required String divisor,
+    required String variable,
+  }) {
+    final (result, stepsJson) = dividePolynomialsSteps(
+      dividend: dividend,
+      divisor: divisor,
+      variable: variable,
+    );
+    return (
+      _decodeDivision(result, 'dividePolynomialsSteps'),
+      _decodeSteps(stepsJson, 'dividePolynomialsSteps'),
+    );
+  }
+
   /// [MathSdk.evaluateSteps], with the trace parsed into [MathStep]s.
   (String result, List<MathStep> steps) evaluateWithSteps(String expression) {
     final (result, stepsJson) = evaluateSteps(expression);
@@ -531,6 +619,9 @@ extension MathSdkTyped on MathSdk {
   }
 
   /// [MathSdk.integralSteps], with the trace parsed into [MathStep]s.
+  ///
+  /// Throws a [MathSdkDivergentIntegralException], with its own steps, when
+  /// the definite integral diverges.
   (String result, List<MathStep> steps) integralWithSteps({
     required String expression,
     required String variable,
@@ -654,6 +745,22 @@ MathStepData? _decodeStepData(Object? data, String call, String raw) {
     null => null,
     {'a': final String a, 'b': final String b, 'c': final String c} =>
       MathCoefficients(a: a, b: b, c: c),
+    {'point': final String point, 'position': final String position} =>
+      MathSingularPoint(
+        point: point,
+        position: switch (position) {
+          'lower_bound' => MathPointPosition.lowerBound,
+          'upper_bound' => MathPointPosition.upperBound,
+          'inside' => MathPointPosition.inside,
+          _ => throw _parseError(call, 'a position in the interval', raw),
+        },
+      ),
+    {
+      'point': final String point,
+      'direction': final int direction,
+      'value': final String? value,
+    } =>
+      MathOneSidedLimit(point: point, direction: direction, value: value),
     {'value': final String value, 'sign': final String name} =>
       MathDiscriminant(value: value, sign: sign(name)),
     {'value': final String value} => MathDiscriminant(value: value, sign: null),
@@ -682,6 +789,31 @@ MathStepData? _decodeStepData(Object? data, String call, String raw) {
       ]),
     ),
     {'reference_angle': final String angle} => MathReferenceAngle(angle),
+    {
+      'dividend': final List<Object?> dividend,
+      'divisor': final List<Object?> divisor,
+      'quotient': final List<Object?> quotient,
+      'rounds': final List<Object?> rounds,
+    } =>
+      MathLongDivision(
+        dividend: List.unmodifiable(dividend.cast<String>()),
+        divisor: List.unmodifiable(divisor.cast<String>()),
+        quotient: List.unmodifiable(quotient.cast<String>()),
+        rounds: List.unmodifiable([
+          for (final round in rounds)
+            switch (round) {
+              {
+                'product': final List<Object?> product,
+                'rest': final List<Object?> rest,
+              } =>
+                (
+                  product: List<String?>.unmodifiable(product),
+                  rest: List<String?>.unmodifiable(rest),
+                ),
+              _ => throw _parseError(call, 'long division rounds', raw),
+            },
+        ]),
+      ),
     _ => throw _parseError(call, 'known step data', raw),
   };
 }
@@ -769,6 +901,17 @@ List<({int prime, int exponent})> _decodePrimeFactors(String raw, String call) {
       },
   ];
 }
+
+({String quotient, String remainder}) _decodeDivision(
+  String raw,
+  String call,
+) => switch (_decode(raw, call)) {
+  {'quotient': final String quotient, 'remainder': final String remainder} => (
+    quotient: quotient,
+    remainder: remainder,
+  ),
+  _ => throw _parseError(call, 'a quotient and a remainder', raw),
+};
 
 List<MathInterval> _decodeIntervals(String raw, String call) {
   final decoded = _decode(raw, call);

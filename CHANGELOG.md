@@ -2,6 +2,82 @@
 
 All notable changes to MathSDK are documented in this file.
 
+## [0.8.0] - 2026-12-25
+
+### Added
+
+- `math_sdk_divide_polynomials` and `math_sdk_divide_polynomials_steps`: the
+  quotient and the remainder of two polynomials, with the steps of the long
+  division. `x**2` by `x + 1` is `{"quotient":"x - 1","remainder":"1"}`.
+- `data` in every `polynomial_division` step, also in `solve`: the
+  coefficients of the dividend, the divisor and the quotient, and the product
+  and the rest of each round.
+- `integral` takes `oo` and `-oo` as bounds, and bounds where the integrand
+  is undefined: `exp(-x)` from `0` to `oo` is `1` and `log(x)` from `0` to
+  `1` is `-1`. The rules `limit_at_upper_bound` and `limit_at_lower_bound`
+  show the limit, and carry it in `data`.
+- `math_sdk_integral_steps` explains an integral that diverges: it returns
+  `MATHSDK_STATUS_DOMAIN_ERROR`, as `math_sdk_integral` does, and also writes
+  `out_steps`. The new rules are `singular_point`, `limit_at_singular_point`
+  and `integral_diverges`, with the point in `data`. An integrand that is not
+  real on part of the interval has the same status and no steps.
+- `integral` divides polynomials, splits fractions and multiplies out:
+  `x**2/(x + 1)`, `(x + 1)/(x**2 + 1)` and `x*(x + 1)` were
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`. The new rules in its steps are
+  `polynomial_division`, `split_fraction` and `expand`.
+- `integral` does partial fractions, over the rationals and with the roots of
+  a quadratic: `1/(x*(x + 1))`, `1/(x**2 - 2)` and
+  `(x + 3)/(x**2 + 2*x + 5)**2`. The rules are `factor_denominator`,
+  `partial_fractions_form`, `clear_denominators`, `find_coefficients`,
+  `partial_fractions`, `complete_square`, `cancel_common_factor` and
+  `reduction_formula`.
+- `integral` integrates by parts the products and powers of logarithms and
+  inverse functions: `log(x)/x**2`, `log(x)**2`, `atan(x)` and `x*asin(x)`.
+  An integral that comes back, such as the one of `exp(x)*sin(x)`, has the
+  rules `cyclic_by_parts` and `solve_for_integral`.
+- `integral` covers products and powers of the six trigonometric functions,
+  the hyperbolic functions, a polynomial times a power of the root of a
+  quadratic, such as `sqrt(4 - x**2)`, and the changes of variable to a power,
+  a root, an exponential, a logarithm or the tangent of half the angle. The
+  rules are `power_reduction`, `pythagorean_identity`, `product_to_sum`,
+  `exponential_form`, `hyperbolic_rule` and `inverse_hyperbolic_rule`.
+- `change_variable` in the steps of `integral`: `u = 6*x + 1` and the integral
+  in `u`, followed by its steps, for a change that takes more than one.
+- `limit` of the hyperbolic functions at `oo` and `-oo`: `tanh(x)` at `oo` is
+  `1`.
+- `limit` compares how fast each part grows where a series does not exist:
+  `log(x)/x`, `(1 + 1/x)**x` and `atan(x)` at `oo`, or `x*log(x)` at `0`
+  from the right. A function that keeps oscillating, such as `sin(x)` at
+  `oo`, is `MATHSDK_STATUS_DOMAIN_ERROR`.
+
+### Changed
+
+- The antiderivative of `x/(x + 1)` is `x - log(abs(x + 1)) + C`, by
+  polynomial division. It was written with one more constant.
+- An absolute value is written with its first term positive: `abs(x - 1)`,
+  where it was `abs(-x + 1)`.
+- `integral` drops the absolute value of a logarithm whose argument is always
+  positive, as in `log(1 + exp(x))`.
+- `integral` of `cos(x)/sin(x)` across `0` is `MATHSDK_STATUS_DOMAIN_ERROR`,
+  because it diverges. It was `MATHSDK_STATUS_NOT_IMPLEMENTED`, like the other
+  quotients by a sine or a cosine.
+- A definite integral without a known antiderivative is
+  `MATHSDK_STATUS_DOMAIN_ERROR` when it has a pole or is not real between its
+  bounds: `exp(x)/x` from `-1` to `1`. It was `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+
+### Fixed
+
+- `limit`, `series` and `integral` no longer end the process with a stack
+  overflow when an absolute value has an irrational value at the point:
+  `abs(x + pi)` at `2`.
+- `solve_inequality` no longer takes the square root of a negative number,
+  such as `sqrt(1/2 - sqrt(5)/2)`, for a real root. `x**4 - x**2 - 1 > 0`
+  ended the process, and others of the kind had a wrong solution.
+- `solve_inequality` is `MATHSDK_STATUS_NOT_IMPLEMENTED` for quartics whose
+  real roots are only known through complex radicals, such as
+  `x**4 - x**3 + 5*x**2 + 3*x - 3 <= 0`. Some of them came out as every
+  number or none.
+
 ## [0.7.1] - 2026-12-24
 
 ### Fixed

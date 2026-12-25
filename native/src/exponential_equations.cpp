@@ -189,6 +189,8 @@ bool find_substitution(const Expr &f, const Var &x, const Var &t, Substitution &
     return true;
 }
 
+} // namespace
+
 // exp(log(10)) stays as written in SymEngine; 10 is what the step shows.
 Expr exponential_of(const Expr &exponent)
 {
@@ -214,6 +216,9 @@ Expr exponential_of(const Expr &exponent)
     }
     return result;
 }
+
+namespace
+{
 
 bool positive_at(const Expr &expr, const Var &x, const Expr &root)
 {

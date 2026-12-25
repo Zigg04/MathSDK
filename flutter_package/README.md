@@ -87,6 +87,9 @@ sdk.solveTrigonometricFamilies(equation: 'sin(x) = 1/2', variable: 'x');
 sdk.primeFactorization('360');
 // [(prime: 2, exponent: 3), (prime: 3, exponent: 2), (prime: 5, exponent: 1)]
 
+sdk.polynomialDivision(dividend: 'x^2', divisor: 'x + 1', variable: 'x');
+// (quotient: 'x - 1', remainder: '1')
+
 final inverse = sdk.matrix(operation: 'inverse', matrixA: '2;2;1,2,3,4');
 inverse[(row: 0, column: 0)];                             // '-2'
 
@@ -99,8 +102,8 @@ sdk.equivalence(
 
 Entries stay as strings because they are exact values — `3/2` and `x + 1` do
 not survive a `double`. The original `solve`, `solveLinearSystem`, `matrixOp`,
-`solveNumeric`, `sample`, `solveInequality`, `solveTrigonometric`, `primeFactors` and
-the `*Steps` methods still return the raw strings.
+`solveNumeric`, `sample`, `solveInequality`, `solveTrigonometric`, `primeFactors`,
+`dividePolynomials` and the `*Steps` methods still return the raw strings.
 
 ## Step-by-step traces
 
@@ -120,8 +123,8 @@ Every operation has a step-by-step variant: `evaluateWithSteps`,
 `substituteWithSteps`, `derivativeWithSteps`, `solveRootsWithSteps`,
 `solveSystemWithSteps`, `limitWithSteps`, `integralWithSteps`,
 `seriesWithSteps`, `matrixOpWithSteps`, `odeSolveSeparableWithSteps`,
-`solveInequalityIntervalsWithSteps`, `solveTrigonometricFamiliesWithSteps`
-and `primeFactorizationWithSteps`.
+`solveInequalityIntervalsWithSteps`, `solveTrigonometricFamiliesWithSteps`,
+`primeFactorizationWithSteps` and `polynomialDivisionWithSteps`.
 Each returns exactly what the plain call returns, plus the `MathStep`s that
 led there. The raw `*Steps` methods return the trace as JSON.
 `solveSystemWithSteps` uses Cramer's rule, or the `method` it is given:
@@ -130,8 +133,30 @@ led there. The raw `*Steps` methods return the trace as JSON.
 Some steps carry values to lay out yourself in `MathStep.data`, a sealed
 `MathStepData`: `MathCoefficients` and `MathDiscriminant` in a quadratic,
 `MathColumnAddition` and `MathColumnSubtraction` for column arithmetic,
-`MathFreeVariables` in a system, `MathSignTable` in an inequality and
-`MathReferenceAngle` in a trigonometric equation. It is `null` on the rest.
+`MathFreeVariables` in a system, `MathSignTable` in an inequality,
+`MathReferenceAngle` in a trigonometric equation, `MathLongDivision` where
+one polynomial is divided by another, and `MathOneSidedLimit` and
+`MathSingularPoint` in a definite integral. It is `null` on the rest.
+
+A definite integral that diverges has no result, but it has steps:
+
+```dart
+try {
+  sdk.integralWithSteps(
+    expression: '1/x',
+    variable: 'x',
+    lowerBound: '-1',
+    upperBound: '1',
+  );
+} on MathSdkDivergentIntegralException catch (error) {
+  for (final step in error.steps) {
+    print('${step.rule}: ${step.before} -> ${step.after}');
+  }
+}
+```
+
+An integrand that is not real between the bounds, such as `sqrt(x)` from `-1`
+to `1`, throws a plain `MathSdkException` with the same status.
 
 `MathStep.context` places a step of `evaluateWithSteps` or
 `substituteWithSteps` in the whole expression, with the range that changed,
@@ -219,12 +244,14 @@ local native changes are picked up.
 
 Every function documents its exact coverage and ceiling in
 [`math_sdk.h`](https://github.com/Zigg04/MathSDK/blob/main/native/include/mathsdk/math_sdk.h)
-— for example, `integral` covers a table of rules (power rule, exp/log,
-sin/cos, arctangent, linearity, linear-argument substitution) verified by
-differentiating the result back, not a general symbolic integrator. Read the
-header comment for the function you're calling before assuming it covers
-your case; `MATHSDK_STATUS_NOT_IMPLEMENTED` means exactly that — outside this
-version's supported rule set — not a bug.
+— for example, `integral` covers a table of rules (powers, exp/log,
+trigonometric, hyperbolic and inverse functions, roots of quadratics,
+substitution, integration by parts, polynomial division, partial fractions)
+verified by differentiating the result back, not a general symbolic
+integrator. Read the header comment for the function you're calling before
+assuming it covers your case;
+`MATHSDK_STATUS_NOT_IMPLEMENTED` means exactly that — outside this version's
+supported rule set — not a bug.
 
 ## More information
 
