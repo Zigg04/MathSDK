@@ -2,6 +2,457 @@
 
 All notable changes to MathSDK are documented in this file.
 
+## [0.9.0] - 2027-01-01
+
+### Added
+
+- `math_sdk_eigen` and `math_sdk_eigen_steps`: the characteristic polynomial of a
+  matrix up to 8x8 with rational entries, its eigenvalues, also complex, how many
+  times each one is repeated, a basis of its eigenvectors, and whether the matrix
+  is diagonalizable. New step rules: `characteristic_matrix`,
+  `characteristic_equation`, `use_eigenvalue` and `read_eigenvectors`.
+- Gauss-Jordan elimination row by row, with `swap_rows`, `scale_row` and
+  `add_row_multiple` and the rows and the factor in `data`: in the steps of a
+  system with three or more variables, where there was Cramer's rule, and of one
+  without a unique solution, where the whole elimination was a single
+  `gauss_jordan` step, which no longer appears. Also in those of an inverse from
+  3x3 on, with `join_identity` and `read_inverse`, which had none above 4x4, and of
+  a determinant from 5x5 on, with `triangular_determinant`, which was a single step.
+  It needs rational numbers and goes up to 10 rows.
+- `math_sdk_solve_linear_system_method_steps` with `"gauss_jordan"` and `"cramer"`.
+- Steps of a system without a solution, up to `inconsistent_row` (`0 = 5`), and of
+  the inverse of a matrix that has none, up to `singular_matrix`. They come with
+  `MATHSDK_STATUS_DOMAIN_ERROR`, as those of a divergent integral.
+- `math_sdk_study` and `math_sdk_study_steps`: what a function of one variable
+  does. Domain, period, symmetry, zeros, discontinuities and their kind, vertical,
+  horizontal and oblique asymptotes, where it grows, its local maxima and minima,
+  concavity and inflections. What is not proven is listed in `unknown`. New step
+  rules: `function_domain`, `function_period`, `function_symmetry`, `y_intercept`,
+  `x_intercepts`, `discontinuity`, `vertical_asymptote`, `horizontal_asymptote`,
+  `oblique_asymptote`, `first_derivative`, `monotonicity`, `local_maximum`,
+  `local_minimum`, `second_derivative`, `concavity` and `inflection_point`.
+- `math_sdk_ode_solve` and `math_sdk_ode_solve_steps`: a separable differential
+  equation as it is written, `Derivative(y, x) = x*y`, solved for `y`, with the
+  constant solutions that separating loses and an optional initial condition. New
+  step rules: `isolate_derivative`, `write_as_product`, `constant_solutions`,
+  `remove_logarithms`, `use_initial_condition`, `substitute_constant` and
+  `solve_for_function`.
+- `math_sdk_series_convergence` and `math_sdk_series_convergence_steps`: whether
+  a series converges, absolutely or not, the test that decides, and its sum when it
+  is geometric or telescoping. New step rules: `geometric_series`, `split_series`,
+  `sum_of_series`, `telescoping_series`, `nth_term_test`, `p_series`, `root_test`,
+  `ratio_test`, `limit_comparison_test`, `integral_test`, `comparison_test` and
+  `alternating_series_test`.
+- `math_sdk_solve_trigonometric_inequality` and its `_steps`: an inequality that
+  repeats, such as `sin(x) > 1/2`, as its period and the intervals of one turn.
+- `solve_inequality` with exponentials, logarithms and inverse trigonometric
+  functions, such as `2**x > 8` or `log(x - 1) < 2`, and mixed with trigonometric
+  functions when the bounds are not infinitely many, as `x + sin(x) > 0`.
+- `integral` of an exponential with a sum in the exponent, next to its derivative:
+  `exp(x**2 - 2*x)*(x - 1)`.
+- `limit` of what goes to 0 as slowly as `1/log(x)**(1/3)`.
+- `math_sdk_implicit_derivative` and `math_sdk_implicit_derivative_steps`: the
+  first or second derivative of a variable that an equation relates to another,
+  `-x/y` and `-1/y**3` for `x**2 + y**2 = 1`. The steps differentiate both sides
+  and solve for `Derivative(y, x)`, with the new rules
+  `differentiate_both_sides`, `differentiated_sides`, `gather_derivative`,
+  `substitute_derivative` and `use_equation`.
+- `math_sdk_integral_numeric`: a definite integral in decimals, also when it has
+  no elementary antiderivative. `exp(-x**2)` from `0` to `1` is
+  `{"value":"0.746824132812","digits":12}`, and the bounds may be `oo`. The
+  digits are proven with bounds of the integrand on every part of the interval.
+- `math_sdk_evaluate_integrals`: the same for an expression with definite
+  integrals, each one as `Integral(f, x, a, b)`. `Integral(exp(-x**2), x, 0, 1) + 1`
+  is `{"value":"1.74682413281","digits":12}`, where `digits` counts what the
+  errors of all the integrals add up to.
+- The steps of a `limit` use the rules of a first course where they were a
+  series or the only step `limit`: `lhopital_rule`, `multiply_by_conjugate`,
+  `difference_of_squares`, `squeeze_bounds`, `squeeze_theorem`,
+  `nonzero_over_zero`, `limit_of_each_part`, `product_as_quotient` and
+  `power_as_exponential`. `indeterminate_form` can also be `oo/oo`, `0*oo`,
+  `oo - oo` or `1**oo`, and `divide_by_highest_power` has the `power` in `data`.
+- `evaluate` simplifies quotients of factorials: `factorial(x)/factorial(x - 2)`
+  is `x*(x - 1)`, with the new step rule `expand_factorial`, and `equivalent`
+  knows that they are equal.
+- `docs/COVERAGE.md`: what is solved and what is not yet, by kind of problem.
+- `integral` covers the root of a quadratic over a power of the variable:
+  `sqrt(x**2 - 4)/x**2`, `1/(x*sqrt(x**2 + x + 1))` and
+  `1/(x**2*sqrt(a**2 + x**2))` were `MATHSDK_STATUS_NOT_IMPLEMENTED`. The steps
+  use the rules `reduction_formula`, `change_variable` and `u_substitution`.
+- `data` in every `integration_by_parts` step: `u`, the part that is
+  differentiated, and `dv`, the one that is integrated, as
+  `{"u": "x", "dv": "exp(x)"}` for `x*exp(x)`.
+- `integral` of the root of a quadratic with parameters: `sqrt(a**2 - x**2)`
+  and `1/sqrt(x**2 + a)`. The coefficient of the square has to be a number.
+- `integral` of the roots of a quotient of two linear expressions, such as
+  `sqrt((1 - x)/x)`, with the root as the new variable.
+- Definite `integral` of an absolute value: `abs(sin(x) - cos(x))` from `0` to
+  `2*pi` is `4*sqrt(2)`. The interval is split where the inside changes sign,
+  which has to be found exactly; the inside may have roots, as
+  `abs(sqrt(x) - 1)`, a common factor, as `abs(x*exp(x) - exp(x))`, or sines and
+  cosines of multiples of an angle, as `abs(sin(2*x) - cos(x))`. Three new step
+  rules: `absolute_value_zeros`, `split_absolute_value` and `add_pieces`. The
+  indefinite `abs(x)` and parameters inside, such as `abs(x - a)`, are still
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- `solve_trigonometric` of equations with multiples of an angle, such as
+  `sin(2*x) = cos(x)`, with a common factor or a product, such as
+  `sin(x)*cos(x) = 0`, of `a*sin(x) + b*cos(x) = c`, such as
+  `sin(x) + cos(x) = 1`, with tan next to sin or cos, such as
+  `tan(x) = 2*sin(x)`, and of any other polynomial in sin and cos up to degree
+  16, such as `2*sin(x)*cos(x) = 1/2`, `sin(x)**3 = cos(x)`,
+  `sin(x) + cos(x) + sin(x)*cos(x) = 1` and `sin(2*x) - cos(x) + 1 = 0`. New
+  step rules: `multiple_angle_identity`,
+  `common_factor`, `zero_product`, `divide_by_cosine`,
+  `isolate_sine_and_cosine`, `divide_by_amplitude`, `angle_of_coefficients`,
+  `angle_sum_identity`, `tangent_identity`, `double_angle_identity`,
+  `sum_and_product_identity`, `undo_substitution`, `half_angle_identity` and
+  `check_half_turn`. The families of one result can now have different periods.
+- `solve_trigonometric` of equations with sin, cos or tan inside a root, an
+  absolute value, an exponent or a logarithm: `sqrt(sin(x)) + cos(x) = 1` is
+  `2*k*pi` and `(1/2)*pi + 2*k*pi`. The solutions that raising to a power adds
+  are dropped. When there is no exact way, as for `exp(sin(x)) = 2 - sin(x)`,
+  the solutions are searched over one period and written as decimals. New step
+  rules: `root_domain`, `isolate_root`, `raise_both_sides`,
+  `remove_absolute_value`, `logarithm_both_sides`, `check_solutions` and
+  `numeric_search`.
+- `solve_trigonometric` of equations with sec, csc and cot, such as
+  `csc(x) = 2`, with the new step rule `reciprocal_identity`.
+- `solve` of equations with roots and absolute values of the variable:
+  `sqrt(x + 7) = x - 5` is `9`, `x**(2/3) = 4` is `-8` and `8`, and
+  `abs(x - 1) = 2*x` is `1/3`. Only the real solutions are returned, in
+  increasing order, and each one is checked in the equation as it was typed.
+  An equation that a whole interval solves, such as `abs(x) = x`, is
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`. The steps use the rules above and the new
+  ones `eliminate_root`, `reject_solution`, `always_true`,
+  `decimals_to_fractions` and `write_as_decimal`.
+- `solve` of more equations with exponentials and logarithms: `2**x = 3**x`,
+  `2**(3*x) = 2**(3 - 2*x)`, `log(x)**2 = 1` and `(x - 3)*(2**x - 4) = 0`.
+- `solve` of equations that mix functions and do not reduce to a polynomial:
+  `sqrt(x) + sin(x) = 1` is `0.387286068205564`, `log(x) + x = 2` is
+  `1.55714559899761` and `x**2 = 2**x` is `-0.766664695962123`, `2` and `4`.
+  All the real solutions are returned: how the functions grow bounds the
+  interval where they are, and the derivatives show that none is left out. When
+  that cannot be shown, or there are infinitely many, as for
+  `sqrt(x)*sin(x) = 0`, it is `MATHSDK_STATUS_NOT_IMPLEMENTED`. New step rule:
+  `search_interval`.
+- `math_sdk_solve_parametric` and `math_sdk_solve_parametric_steps` solve an
+  equation with letters and give what each solution needs of them:
+  `sqrt(x) = a` is `a**2` if `a >= 0`, and `a*x = b` is `b/a` if `a != 0` and
+  every `x` if `a = 0` and `b = 0`. New step rules: `sign_condition`,
+  `special_case` and `parameter_conditions`. They also solve:
+  - Trigonometric equations, with the `period` of the solutions that repeat:
+    `sin(x) = a` is `asin(a)` and `pi - asin(a)`, with the period `2*pi`, if
+    `a >= -1` and `a <= 1`. New step rules: `range_condition` and
+    `equal_angles`.
+  - Polynomials of degree 3 that do not factor, with Cardano's formula, or with
+    the cosines when there are three real solutions: `x**3 - 3*x = a`. New step
+    rule: `cubic_formula`.
+  - Polynomials of degree 4, with Ferrari's method when they do not factor:
+    `x**4 - x = a` has two solutions if `a > (-3/8)*2**(1/3)` and one if they
+    are the same. The number that they repeat has a name, and `where` in the
+    result says what it is. New step rules: `resolvent_cubic` and
+    `repeated_solution`.
+  - The unknown next to its own exponential or logarithm, with Lambert's W:
+    `x*exp(x) = a` is `lambertw(a)` if `a >= -exp(-1)`, and `lambertw(a, -1)`
+    if also `a < 0`. New step rules: `isolate_logarithm`, `lambert_form` and
+    `lambert_w`.
+
+  A polynomial of degree 5 or more that does not factor, a mix without a
+  formula, such as `sqrt(x) + sin(x) = a`, and a solution too long to be read
+  are `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- `math_sdk_evaluate_numeric` and `math_sdk_evaluate_digits` of `lambertw(z)`,
+  and of `lambertw(z, -1)` for the lower branch.
+- `solve` of polynomials of degree 5 to 64 in expanded form, by their rational
+  roots and quadratic factors: `x**5 - x = 0` is `0`, `1`, `-1`, `I` and `-I`,
+  and `x**6 - 7*x**3 - 8 = 0` and `x**5 - 32 = 0` have all their complex roots
+  too. The steps are those of the factoring, with the rules `common_factor`,
+  `factor`, `zero_product`, `rational_root_test` and `polynomial_division`. One
+  with a factor of degree 5 or more that is not split, such as
+  `(x - 1)*(x**5 - x - 1) = 0`, or two of degree 3 without rational roots, is
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`. So `solve_inequality` of
+  `x**5 - 3*x > 0` and `integral` of `abs(x**5 - 4*x)` from `-2` to `2` have an
+  answer too.
+- `solve_inequality` with roots and absolute values of the variable:
+  `abs(x - 1) < 3` is from `-2` to `4`, `sqrt(x) < 2` from `0`, included, to
+  `4`, and `sqrt(x**3 - x**2) >= 0` is `0` and from `1` on. They may be inside
+  one another, in a denominator, or equal in a whole interval, as in
+  `abs(x) >= x`. The intervals of `sign_table`
+  leave out where the inequality is not real, and may be closed, as `[0, 4)`.
+  New step rules: `domain_intervals` and `equality_intervals`.
+- `math_sdk_solve_nonlinear_system` and `math_sdk_solve_nonlinear_system_steps`
+  solve two equations in two variables that do not have to be linear:
+  `x*y = 6; x + y = 5` is `x = 2, y = 3` and `x = 3, y = 2`. They may also have
+  roots, absolute values, exponentials and logarithms, as
+  `log(x) + log(y) = 0; x + y = 2`. All the real solutions are returned, each
+  one checked in the system as it was typed. A system with no solutions is `[]`,
+  and one like `x**2 - y**2 = 0; x - y = 0` is `x = y, y = y`. Other infinite
+  sets, such as a circle, other letters and more than two equations are
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`. The steps are those of the elimination or
+  the substitution and of each equation in one variable. New step rule:
+  `pair_solutions`.
+- `solve` of equations with letters when their solutions hold for any values of
+  them: `abs(x - a) = 3` is `a - 3` and `a + 3`, and `log(x) = a` is `exp(a)`.
+  Otherwise, as for `sqrt(x) = a`, it is `MATHSDK_STATUS_NOT_IMPLEMENTED` and
+  the message names `math_sdk_solve_parametric`. When what a root needs is that a
+  denominator, or what the equation is divided by, is not 0, the steps end with
+  `parameter_conditions`: the root of `(x - 3)/(x - a) = 0` is `x = 3 if a != 3`,
+  and that of `a*x = b` is `x = b/a if a != 0`. Those of `solve_linear_system`
+  say it too.
+- `limit` at the edge of the domain. Without a side, it is the limit from the one
+  where the expression has values: `sqrt(x)` at `0` is `0` and `log(x)` is `-oo`.
+  The steps start with the new rule `one_sided_domain`. It also covers `asin(x)`
+  and `acosh(x)` at `1`, and `x**(1/3)` at `0`, which has both sides. `sqrt(a*x)`
+  at `0` is `0` for any `a`; from one side it depends on the sign of `a`, and is
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- `limit` with `floor`, `ceiling` and `sign`: `floor(x)` at `2` is `1` from the
+  left and `2` from the right, and `x*floor(1/x)` at `0` is `1`. With an odd root
+  of a negative number: `1/x**(1/3)` at `0` is `-oo` from the left. With the
+  inverse functions where they end or go to infinity: `atanh(x)` at `1` is `oo`,
+  `acos(x)/sqrt(1 - x)` at `1` is `sqrt(2)`, and `acosh(x) - log(x)` at `oo` is
+  `log(2)`. And with `lambertw`: at `-exp(-1)` it is `-1`.
+
+### Changed
+
+- The steps of a `limit` from one side say it: `Limit(1/(x - 2), x, 2, 1)`.
+- A `limit` at `oo` ends in `limit_of_each_part`, with the value of each part,
+  where it ended in `vanishing_terms`.
+- `sample` compiles the expression once instead of substituting `x` at every
+  point: 11 times faster in the median of 209 curves on a Redmi Note 11, with
+  the same points. An expression with a function it does not compile, such as
+  `gamma`, takes the time it did.
+- `solve_numeric`, and `solve_trigonometric` when it has to search, are 13 times
+  faster in the median of 243 equations on a Redmi Note 11. A root is refined
+  with 4 values at 150 digits, where it took about 80. Square roots at that
+  precision are no longer computed as powers, which also makes `solve` of
+  equations such as `sqrt(x) + sin(x) = 1` 3 times faster.
+- On Android, C++ allocations go through mimalloc `v3.7.3`. On a Redmi Note 11,
+  61 exercises are 1.29 times faster on average, with the same results; the
+  library grows by 0.24 MB on `arm64-v8a`.
+- Results without variables write `exp(log(2))` as `2` and `log(sqrt(2)/2)` as
+  `(-1/2)*log(2)`.
+- `solve_trigonometric` writes as a decimal a `value` that needs the formulas
+  for degree 3 or 4: `sin(x)**3 + sin(x) = 1` was an `asin` of cube roots, and
+  is `0.750942130529291` and `2.3906505230605`. Those with three real roots,
+  such as `8*sin(x)**3 - 6*sin(x) + 1 = 0`, were
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- `solve_trigonometric` joins families evenly spaced over their period, not
+  only two: `cos(2*x) = cos(x)` is `(2/3)*k*pi`.
+- A solution that is a multiple of pi is written as one: `(1/8)*pi` instead of
+  `atan(-1 + sqrt(2))`.
+- `solve` writes `10**(2*x) = 10**(4 - 4*x)` as `2/3` instead of
+  `log(10000**(1/6))/log(10)`.
+- The step `solve_polynomial` lists the real roots of an inequality without the
+  complex ones.
+- The step `rational_root_test` also finds the roots of polynomials whose first
+  or last coefficient has more than nine digits.
+- `matrix_op` `inverse` of a singular matrix is `MATHSDK_STATUS_DOMAIN_ERROR`,
+  because it does not exist. It was `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- The steps of `solve_linear_system` with letters in the coefficients end with
+  `parameter_conditions`, which says when the solution holds: that of
+  `x + a*y = 1; x - y = 2` needs `a != -1`.
+- The steps that isolate a term with a negative coefficient add it to both
+  sides: `x - y = 1` has `add_both_sides` with the operand `y` instead of
+  `subtract_both_sides` with `-y`. This changes `solve_parametric`, `solve` with
+  letters and linear systems by substitution. The results are the same.
+- `solve_linear_system` and `inverse` with letters write each value as one
+  fraction: `(2*a + 1)/(a + 1)` instead of `(-2*a - 1)/(-a - 1)`, and
+  `d/(a*d - b*c)` instead of fractions inside fractions. The inverse of a
+  rotation is its transpose.
+
+### Fixed
+
+- An absolute value written with bars next to something, such as `3|x|`, read
+  invalid memory and could close the program. It is `MATHSDK_STATUS_PARSE_ERROR`.
+- `gamma` of a half-integer from `25/2` on overflowed and had a wrong value:
+  that one is `(316234143225/4096)*sqrt(pi)`. So did that of `-25/2`.
+- `uppergamma(0, x)`, and that of any negative whole number, answered
+  `lowergamma`, which is another function.
+- `gamma(10**8)`, `zeta(100000)`, `uppergamma(-100000 - 1/2, x)` and others like
+  them did not end, used up the memory or overflowed the stack. They have a limit now, and a
+  whole number that does not fit where one is needed, as in `gamma(10**30)`, was
+  `MATHSDK_STATUS_INTERNAL_ERROR`. Both are `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- `1e-400` was read as `0`. It is `MATHSDK_STATUS_NOT_IMPLEMENTED`, as `1e400`.
+- `limit` of a jump inside some longer expressions, such as
+  `atan(1/x) + 2*x + 50` at `0`, had the value of one side for both.
+- A definite integral with a very small value, such as that of
+  `(1/10**7)/(5 + 4*cos(x))` from `0` to `2*pi`, could be `0`, and one whose domain cancels while parsing, such as `sqrt(x)**2` from `-1` to `1`,
+  had a value. It is `MATHSDK_STATUS_DOMAIN_ERROR`.
+- `evaluate_digits` and every check done with decimals could lose all the digits:
+  `(1 + exp(-400))**exp(400)` was `1` and is `2.71828182845905`, and
+  `cos(10**200)` was `1` and is `-0.246387175559267`.
+  It repeats the calculation with up to 1000 digits, and answers
+  `MATHSDK_STATUS_NOT_IMPLEMENTED` if that is not enough.
+- `equivalent` said that two equal expressions are different when doubles
+  separate them, such as `10**12*(sqrt(x**2 - 2*x + 1) - abs(x - 1))` and `0`.
+- `solve_trigonometric` compared with a tolerance: `sin(x) = 1 + 1/10**20` had
+  a solution.
+- `ode_solve_separable` accepted `y` in `f_of_x` and `x` in `g_of_y`, and mixed up
+  its constant with a `C` of the equation.
+- `solve_inequality` with numbers over `1e308`, or that a double cannot tell
+  apart, could leave an interval out or add one. It now compares at two precisions,
+  and answers `MATHSDK_STATUS_NOT_IMPLEMENTED` with more than 100 digits.
+- An inequality with a power whose exponent is an irrational number, such as
+  `x**pi > 1`, crashed.
+- The derivative of `sqrt(x + abs(x))` and `sqrt(x + sqrt(x**2))` was `0/0` for
+  every negative `x`, where it is `0`.
+- `1**(10**12)`, `I**(10**12)` and `x**(10**12)` at `1` were
+  `MATHSDK_STATUS_INTERNAL_ERROR`.
+- A number that a double does not hold, as in `1e-320*x = 1` or `1e400*x = 1`,
+  gave `nan` or `MATHSDK_STATUS_INTERNAL_ERROR`, and `1e300*x = 1e-100` gave `0`.
+  They are `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- `solve_numeric` had no roots for `sin(x)**(9**9) = 1`, whose peaks are narrower
+  than its samples.
+- Expressions with many levels did not end in 15 seconds: the limit of 15 square
+  roots one inside another, an equation with 50 fractions, or
+  `sin(49*x) = sin(x)/2`.
+- Decimals were computed as doubles inside `solve`, `solve_inequality` and
+  `solve_trigonometric`, and whole answers were wrong: `x**2 - 0.2*x + 0.01 = 0`
+  had two roots next to `0.1`, `x**3 = 0.008` had roots of about `4e-07`,
+  `0.1*sin(x) + 0.2*sin(x) = 0.3` missed `(1/2)*pi`, and
+  `x**2 - 0.2*x + 0.01 <= 0` was an interval and not one point. They are now
+  solved as fractions, and only the result is written as decimals. `2**x = 0.5`
+  is `-1.0` and not `-0.693147180559945/log(2)`, and `sin(0.5*x) = 1` and
+  `x**3 > 0.008` are solved. The steps start with `decimals_to_fractions` and end
+  with `write_as_decimal`, except in a linear equation.
+- Decimals were added as doubles in every operation: `0.1 + 0.2 - 0.3` was
+  `5.55111512312578e-17`, `100.1 - 100` was `0.0999999999999943`,
+  `floor((0.1 + 0.7)*10)` was `7`, `1/(0.1 + 0.2 - 0.3)` was `1.8e+16` and
+  `equivalent` did not know that `0.1*x + 0.2*x` is `0.3*x`. Sums, products,
+  quotients and whole powers are now those of the fractions that were typed, and
+  a difference that is 0 is `0`: `1/(x - 3)` at `3.0` is
+  `MATHSDK_STATUS_DIVISION_BY_ZERO`, as at `3`.
+- `limit` said that some limits do not exist when they do: `acosh(x)`, `asec(x)`
+  and `floor(x)/x` at `oo` were `MATHSDK_STATUS_DOMAIN_ERROR`, and are `oo`,
+  `(1/2)*pi` and `1`.
+- `acot` of a negative number had two values: `acot(-1)` was `(3/4)*pi` and
+  `acot(-1.0)` was `-0.785398163397448`. It now goes from `0` to `pi` everywhere,
+  as `pi/2 - atan(x)` does. `solve_numeric` did not find the root of
+  `acot(x) = 2`, `equivalent` said that `acot(x)` and `pi/2 - atan(x)` are
+  different, and `acot(-oo)` was `0` and is `pi`.
+- `limit` had a value where the expression has none: `sqrt(x)/sqrt(x)` at `-1`,
+  or at `0` from the left, was `1`. It is `MATHSDK_STATUS_DOMAIN_ERROR`.
+- A number with a zero in front was read in base 8: `010 + 1` was `9` and is
+  `11`.
+- A negative decimal took the complex root where a whole number takes the real
+  one: `(-8.0)**(1/3)` was `1.0 + 1.73205080756888*I` and is `-2.0`, as `(-8)**(1/3)`
+  is `-2`. `0.2` as an exponent is `1/5` everywhere: `x**0.2` at `-32` is `-2.0`,
+  and `sample`, `solve_numeric` and definite integrals reach it too.
+  `sqrt(-4.0)` is `2.0*I`, without `1.22e-16` in front, and `(-3)**2.0` is `9.0`.
+- Decimals with fewer right digits than written: the small root of
+  `x**2 - 1000000.5*x + 1 = 0` was `1.00000761449337e-06`, and it is
+  `9.9999950000125e-07`.
+- Large whole numbers overflowed where `long` has 32 bits, as in Windows and
+  32-bit Android: `x**2 > 10**20` was `[]` and `sin(x + 10**11) = 0` had wrong
+  values.
+- `solve_inequality` took for a real term one whose coefficient is 0 without
+  being written as one: `sqrt(18)*x < 3*sqrt(2)*x` was `x > 0`, and it has no
+  solution. With one in a denominator the bounds were `zoo`.
+- `series` lost terms of an expression that divides by the variable:
+  `cos(x)/x**2` to order 1 had no `-1/2`, and `1/sin(x)` had `(1/36)*x**3` where
+  it is `(7/360)*x**3`. Now the result is compared with the expression next to
+  the point, and what cannot be confirmed is `MATHSDK_STATUS_NOT_IMPLEMENTED`:
+  `sin(1/x)`, which has no expansion, `sqrt(x**2 + x**3)`, which is different on
+  each side, and also `gamma(x)` and `erf(x)/x`.
+- `series` of a root that has no expansion, such as `sqrt(x)/sqrt(x**2)` at `0`,
+  could be `MATHSDK_STATUS_DIVISION_BY_ZERO`. It is
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- `series_steps` did not end with nested roots, such as
+  `sqrt(sqrt(x + 5) + sqrt(x))` around `1` to order 5.
+- `solve_numeric` missed the roots at the edge of the domain and next to an edge
+  or a pole: `sqrt(3*x - 1) = 0` was `[]`, `log(x) = 3*x - 5` did not have
+  `0.00687843098855439`, and `1/(3*x - 1) = 5000` did not have `0.3334`.
+- A whole number of more than 308 digits next to a decimal closed the program:
+  `0.5*x` at `7**502`, or a system with both. It is
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- A result with a division by zero inside was written with `zoo`: `E*(1/x)` at
+  `0` was `zoo*E` and is `MATHSDK_STATUS_DIVISION_BY_ZERO`.
+- `substitute` gave the wrong root of a negative number when SymEngine rewrote
+  the expression: `sqrt(1/x)` at `-1` was `-I` and is `I`.
+- `equivalent` was `MATHSDK_STATUS_INTERNAL_ERROR` with an exponential in a
+  denominator, such as `1/(exp(x) + 1)`. It is `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+  With a root as a factor there, such as `x**2/x**(3/2)` against `sqrt(x)`, it
+  now answers.
+- `solve_numeric` and `solve_trigonometric` returned solutions where a root or a
+  logarithm that cancels is not defined: `x + log(x) - log(x) = -1` was `-1.0`
+  and `sin(x) + log(sin(x)) - log(sin(x)) = -1/2` was `(7/6)*pi + 2*k*pi`. Both
+  are `[]`. They, and `solve`, did the same with `tan`, `sec`, `cot`, `csc`,
+  `log(a, b)`, `gamma`, `loggamma`, `lambertw` and powers such as `x**pi`:
+  `x + tan(x) - tan(x) = pi/2` has no solution. So did `solve_linear_system`,
+  where `x**2/x + y = 2; x - y = -2` was `x = 0, y = 2` and is
+  `MATHSDK_STATUS_DOMAIN_ERROR`.
+- Every function that solves took for a solution one where a function that is not
+  known cancels: `x + f(x) - f(x) = 1` was `1`. It is
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`, because `f(1)` may not exist.
+- A text with a number next to a variable lost its denominators, roots and
+  logarithms: `2x**2/x = 0` was `0` and `sqrt(2x)**2 = -4` was `-2`. Neither has
+  a solution, as with `2*x`.
+- `solve_numeric` and `solve_trigonometric` answered `[]` when they could not
+  calculate a function: `lambertw(x) = 1` is `2.71828182845905` and
+  `lambertw(sin(x)) = 0` is `k*pi`. `sample` draws `lambertw` too. A function
+  with no numeric values, such as `zeta` or `factorial`, is
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- `solve_numeric` listed as a root a pole next to one, such as `-63*pi/2` for
+  `tan(x) = x` from `-100` to `100`, and a jump, such as `pi/2` for
+  `atan(sec(x)) = x`. It also left out some where one side jumps: `floor(x) = x`
+  from `-3` to `3` did not have `2`.
+- `evaluate_digits` answered `0` for a value too small to be told from it, such
+  as `tanh(1000) - 1`. It is `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- `solve_inequality` left out what a root or a logarithm needs when it cancels:
+  `sqrt(x)**2 < 4` had negative numbers in its solution.
+- A power of numbers of more than 100000 digits, such as `9**(9**9)`, did not
+  end. It is `MATHSDK_STATUS_NOT_IMPLEMENTED` at once in every function that
+  reads an expression, and when `substitute` makes it. `9**99999`, `x**(9**9)`,
+  `1**(9**9)` and `(-1)**(10**12)` work as before. The same for one that appears
+  on the way, as in `2**x*2**(10**9 - x)` or the `limit` and the `series` of
+  `x**(9**9)` at `2`, and for a power of a sum with too many terms, as in
+  `(x + 1)**100000 = 1`. `solve_inequality` of `x**(9**9) > 1` was
+  `MATHSDK_STATUS_INTERNAL_ERROR`.
+- An expression nested thousands of times, such as 3000 sines one inside another,
+  or a sum of thousands of terms overflowed the stack and closed the program.
+  More than 100 levels, or 1000 operations in a row, is
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- Some equations of degree 4 whose roots are nested radicals, such as
+  `x**4 + x + 1 = 0`, had only one step, `solve`.
+- `integral` no longer rejects an integrand that is only real on a short
+  interval, such as `1/sqrt(-x**2 + 5*x - 6)`, which is `asin(2*x - 5) + C`,
+  nor its value between the roots of the quadratic.
+- `solve_trigonometric` answered `[]` when a root was 1 or -1 only after
+  simplifying it: `sqrt(8)*sin(x) = 2*sqrt(2)` is `(1/2)*pi + 2*k*pi`.
+- An equation with the same term on both sides, such as `x**2 + x = x**2 + 3` or
+  `1 - x = (1 - x/2)**2`, had only one step, `solve`. The first steps now cancel
+  that term.
+- `solve` returned roots that zero a denominator cancelled while parsing when
+  the equation had exponentials or logarithms: `x*(2**x - 1)/x = 0` and
+  `(x + 1)*log(x + 2)/(x + 1) = 0` have no solution. The same for the domain of
+  a cancelled root or logarithm: `sqrt(x)**2 = -4` was `-4`.
+- `solve` returned roots that zero a denominator when the equation has letters:
+  `(x**3 - a*x**2)/x = 0` is `a`, and it was `a/2 - sqrt(a**2)/2` and
+  `a/2 + sqrt(a**2)/2`, which are 0 and `a`. The root of a square is now taken
+  out, so `x**2 - (a + 1)*x + a = 0` is `1` and `a`, and `x**3 - a**3 = 0` starts
+  with `a`. When it cannot be told whether a root is one, as in
+  `(x**2 - (sqrt(a) + 1)*x + sqrt(a))/(x - 1) = 0`, it is
+  `MATHSDK_STATUS_NOT_IMPLEMENTED`; `solve_parametric` gives the conditions.
+- `solve` and `solve_trigonometric` took for a real term one whose coefficient
+  is 0 without being written as one: `sqrt(8)*x = 2*sqrt(2)*x + 1` divided by 0
+  and `4**x = 2**(2*x + 1)` was `MATHSDK_STATUS_NOT_IMPLEMENTED`. Neither has a
+  solution.
+- `solve` answered `[]` when a logarithm needed a number too small for a
+  double: `log(x) = -800` is `exp(-800)`.
+- `solve_trigonometric` of an equation where a sine or a cosine cancels, such as
+  `1 + cos(x) = cos(x) + sin(x)`, was `MATHSDK_STATUS_DOMAIN_ERROR`.
+- An odd root of a negative constant that is not a number, such as
+  `(1 - sqrt(3))**(1/3)`, was taken as complex. It is the real root, as that of
+  `-8` already was.
+- `derivative` returned `Derivative(abs(x), x)` for `abs(x)`. It is `abs(x)/x`,
+  for real values, with the new step rule `absolute_value_rule`, and
+  `x*abs(x)` is `2*abs(x)`. Functions without a derivative here, such as
+  `floor(x)` and `factorial(x)`, are `MATHSDK_STATUS_NOT_IMPLEMENTED`; an
+  unknown `f(x)` is still `Derivative(f(x), x)`.
+- `limit` and `series` overflowed the stack and closed the program with
+  `1/factorial(n)`, `f(x)`, `max(a, b)*x`, `abs(a*b)*x` or `gamma(2*a)*x`. They
+  are `MATHSDK_STATUS_NOT_IMPLEMENTED`, and so is the `series` of `floor(x)` and
+  `sign(x)`, which had derivatives left to do.
+
 ## [0.8.0] - 2026-12-25
 
 ### Added

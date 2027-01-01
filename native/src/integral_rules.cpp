@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <numeric>
 
 #include <symengine/add.h>
@@ -245,93 +246,15 @@ std::optional<IntegralFormula> cyclic_formula(const Expr &f, const Var &x)
     return std::nullopt;
 }
 
-// polynomial*q**(k/2) for a quadratic q with numbers as coefficients:
-// Q(x)*sqrt(q) + factor*Integral(1/sqrt(q)).
-std::optional<IntegralFormula> radical_formula(const Expr &f, const Var &x)
+bool is_real_and_exact(const Expr &expr)
 {
-    Expr quadratic;
-    Expr polynomial = one;
-    long long twice_exponent = 0;
-    for (const auto &factor : factors_of(f)) {
-        const auto [base, exponent] = base_and_exponent(factor);
-        if (is_a<SymEngine::Rational>(*exponent)) {
-            if (!quadratic.is_null() || !small_integer(mul(exponent, integer(2)), twice_exponent)) {
-                return std::nullopt;
-            }
-            quadratic = base;
-        } else {
-            polynomial = mul(polynomial, factor);
-        }
-    }
-    if (quadratic.is_null() || twice_exponent < -3 || twice_exponent > 9 || !depends(quadratic, x)
-        || !SymEngine::is_polynomial(*quadratic, {x}) || !SymEngine::is_polynomial(*polynomial, {x})) {
-        return std::nullopt;
-    }
-    const auto q = coefficients_of(quadratic, x);
-    if (q.size() != 3 || !std::all_of(q.begin(), q.end(), [](const auto &each) {
-            return SymEngine::is_a_Number(*each) && down_cast<const SymEngine::Number &>(*each).is_exact()
-                && !is_a<SymEngine::Complex>(*each);
-        })) {
-        return std::nullopt;
-    }
-    const auto &a = q[2];
-    const auto &b = q[1];
-    const auto &c = q[0];
-    const auto discriminant = sub(mul(b, b), mul(integer(4), mul(a, c)));
-    if (eq(*discriminant, *SymEngine::zero)) {
-        return std::nullopt;
-    }
-    const auto root = SymEngine::sqrt(quadratic);
-    const auto slope = add(mul(integer(2), mul(a, x)), b);
+    return !SymEngine::is_a_Number(*expr)
+        || (down_cast<const SymEngine::Number &>(*expr).is_exact() && !is_a<SymEngine::Complex>(*expr));
+}
 
-    if (twice_exponent == -3) {
-        const auto p = coefficients_of(polynomial, x);
-        if (p.size() > 2) {
-            return std::nullopt;
-        }
-        const Expr p1 = p.size() == 2 ? p[1] : Expr(SymEngine::zero);
-        const auto left = sub(p[0], div(mul(p1, b), mul(integer(2), a)));
-        const auto top = sub(neg(div(p1, a)), mul(div(mul(integer(2), left), discriminant), slope));
-        return closed("reduction_formula", div(SymEngine::expand(top), root));
-    }
-
-    const auto whole = expand_polynomial(mul(polynomial, pow(quadratic, integer((twice_exponent + 1) / 2))), x);
-    const auto p = coefficients_of(whole, x);
-    if (p.size() > 33) {
-        return std::nullopt;
-    }
-    if (p.size() == 1) {
-        const bool opens_up = down_cast<const SymEngine::Number &>(*a).is_positive();
-        if (!opens_up && down_cast<const SymEngine::Number &>(*discriminant).is_negative()) {
-            return std::nullopt;
-        }
-        const auto scale = SymEngine::sqrt(opens_up ? a : neg(a));
-        if (!opens_up) {
-            const auto sine = SymEngine::expand(div(neg(slope), SymEngine::sqrt(discriminant)));
-            return closed("inverse_trig_rule", div(SymEngine::asin(sine), scale));
-        }
-        const auto inside = add(add(x, div(b, mul(integer(2), a))), div(root, scale));
-        const bool positive = down_cast<const SymEngine::Number &>(*discriminant).is_negative();
-        return closed("inverse_hyperbolic_rule", div(positive ? SymEngine::log(inside) : log_abs(inside), scale));
-    }
-    const auto degree = p.size() - 1;
-    std::vector<Expr> outside(degree + 2, SymEngine::zero);
-    const auto half = div(one, integer(2));
-    for (auto j = degree; j >= 1; --j) {
-        const auto k = integer(static_cast<long long>(j));
-        const auto known = add(
-            mul(mul(outside[j], add(k, half)), b),
-            mul(mul(outside[j + 1], add(k, one)), c)
-        );
-        outside[j - 1] = div(sub(p[j], known), mul(a, k));
-    }
-    const auto rest = sub(p[0], add(mul(half, mul(b, outside[0])), mul(c, outside[1])));
-    outside.resize(degree);
-    const auto direct = mul(polynomial_from(outside, x), root);
-    if (eq(*rest, *SymEngine::zero)) {
-        return closed("reduction_formula", direct);
-    }
-    return IntegralFormula{"reduction_formula", direct, rest, pow(quadratic, neg(half))};
+bool is_negative_number(const Expr &expr)
+{
+    return SymEngine::is_a_Number(*expr) && down_cast<const SymEngine::Number &>(*expr).is_negative();
 }
 
 // Null when expr is not a square as it is written.
@@ -357,6 +280,145 @@ Expr root_of_square(const Expr &expr)
         return root;
     }
     return Expr();
+}
+
+// 2*abs(a) for 4*a**2.
+Expr positive_root(const Expr &expr)
+{
+    const auto root = SymEngine::is_a_Number(*expr) ? Expr() : root_of_square(expr);
+    if (root.is_null()) {
+        return SymEngine::sqrt(expr);
+    }
+    const Expr number = is_a<SymEngine::Mul>(*root) ? Expr(down_cast<const SymEngine::Mul &>(*root).get_coef()) : Expr(one);
+    return mul(number, SymEngine::abs(div(root, number)));
+}
+
+// polynomial*q**(k/2)/x**pole for a quadratic q:
+// Q*sqrt(q) + Integral(A/sqrt(q) + B/(x*sqrt(q))), where Q has powers of 1/x
+// when there is a pole.
+std::optional<IntegralFormula> radical_formula(const Expr &f, const Var &x)
+{
+    Expr quadratic;
+    Expr polynomial = one;
+    long long twice_exponent = 0;
+    long long pole = 0;
+    for (const auto &factor : factors_of(f)) {
+        const auto [base, exponent] = base_and_exponent(factor);
+        long long times = 0;
+        if (is_a<SymEngine::Rational>(*exponent)) {
+            if (!quadratic.is_null() || !small_integer(mul(exponent, integer(2)), twice_exponent)) {
+                return std::nullopt;
+            }
+            quadratic = base;
+        } else if (eq(*base, *x) && small_integer(exponent, times) && times < 0) {
+            pole = -times;
+        } else {
+            polynomial = mul(polynomial, factor);
+        }
+    }
+    if (quadratic.is_null() || twice_exponent < (pole > 0 ? -1 : -3) || twice_exponent > 9 || pole > 32
+        || !depends(quadratic, x)
+        || !SymEngine::is_polynomial(*quadratic, {x}) || !SymEngine::is_polynomial(*polynomial, {x})) {
+        return std::nullopt;
+    }
+    const auto q = coefficients_of(quadratic, x);
+    if (q.size() != 3 || !SymEngine::is_a_Number(*q[2]) || !std::all_of(q.begin(), q.end(), is_real_and_exact)) {
+        return std::nullopt;
+    }
+    const auto &a = q[2];
+    const auto &b = q[1];
+    const auto &c = q[0];
+    const auto discriminant = SymEngine::expand(sub(mul(b, b), mul(integer(4), mul(a, c))));
+    if (eq(*discriminant, *SymEngine::zero)) {
+        return std::nullopt;
+    }
+    const auto root = SymEngine::sqrt(quadratic);
+    const auto slope = add(mul(integer(2), mul(a, x)), b);
+
+    if (twice_exponent == -3) {
+        const auto p = coefficients_of(polynomial, x);
+        if (p.size() > 2) {
+            return std::nullopt;
+        }
+        const Expr p1 = p.size() == 2 ? p[1] : Expr(SymEngine::zero);
+        const auto left = sub(p[0], div(mul(p1, b), mul(integer(2), a)));
+        const auto top = sub(neg(div(p1, a)), mul(div(mul(integer(2), left), discriminant), slope));
+        return closed("reduction_formula", div(SymEngine::expand(top), root));
+    }
+
+    const auto whole = expand_polynomial(mul(polynomial, pow(quadratic, integer((twice_exponent + 1) / 2))), x);
+    const auto p = coefficients_of(whole, x);
+    if (p.size() > 33) {
+        return std::nullopt;
+    }
+    if (p.size() == 1 && pole == 0) {
+        const bool opens_up = down_cast<const SymEngine::Number &>(*a).is_positive();
+        const bool negative = is_negative_number(discriminant);
+        if (!opens_up && negative) {
+            return std::nullopt;
+        }
+        const auto scale = SymEngine::sqrt(opens_up ? a : neg(a));
+        if (!opens_up) {
+            const auto sine = SymEngine::expand(div(neg(slope), positive_root(discriminant)));
+            return closed("inverse_trig_rule", div(SymEngine::asin(sine), scale));
+        }
+        const auto inside = add(add(x, div(b, mul(integer(2), a))), div(root, scale));
+        return closed("inverse_hyperbolic_rule", div(negative ? SymEngine::log(inside) : log_abs(inside), scale));
+    }
+
+    // The integrand is the sum of the terms known(j)*x**j over sqrt(q), and
+    // the derivative of x**j*sqrt(q) is
+    // (a*(j + 1)*x**(j + 1) + b*(j + 1/2)*x**j + c*j*x**(j - 1))/sqrt(q).
+    const auto half = div(one, integer(2));
+    const auto top = static_cast<long long>(p.size()) - 1 - pole;
+    const auto known = [&](long long j) {
+        return j < -pole || j > top ? Expr(SymEngine::zero) : p[static_cast<std::size_t>(j + pole)];
+    };
+    std::map<long long, Expr> outside;
+    const auto taken = [&](const Expr &coefficient, long long j) {
+        const auto found = outside.find(j);
+        return found == outside.end() ? Expr(SymEngine::zero) : mul(coefficient, found->second);
+    };
+    const auto left = [&](long long j) {
+        const auto k = integer(j);
+        const auto rest = sub(sub(known(j), taken(mul(a, k), j - 1)), taken(mul(b, add(k, half)), j));
+        return SymEngine::expand(sub(rest, taken(mul(c, add(k, one)), j + 1)));
+    };
+    for (auto j = top; j >= 1; --j) {
+        outside[j - 1] = div(left(j), mul(a, integer(j)));
+    }
+    const bool through_zero = eq(*c, *SymEngine::zero);
+    for (auto j = -pole; j <= (through_zero ? -1 : -2); ++j) {
+        if (through_zero) {
+            outside[j] = div(left(j), mul(b, add(integer(j), half)));
+        } else {
+            outside[j + 1] = div(left(j), mul(c, integer(j + 1)));
+        }
+    }
+    const auto over_root = left(0);
+    const auto over_root_and_x = pole == 0 ? Expr(SymEngine::zero) : left(-1);
+    std::vector<Expr> numerator;
+    const auto lowest = outside.empty() ? 0 : std::min(outside.begin()->first, 0LL);
+    for (auto j = lowest; !outside.empty() && j <= outside.rbegin()->first; ++j) {
+        numerator.push_back(taken(one, j));
+    }
+    if (std::all_of(numerator.begin(), numerator.end(), [](const auto &each) { return eq(*each, *SymEngine::zero); })) {
+        return std::nullopt;
+    }
+    const auto direct = mul(mul(polynomial_from(numerator, x), pow(x, integer(lowest))), root);
+    const auto first = pow(quadratic, neg(half));
+    const auto second = div(first, x);
+    if (eq(*over_root_and_x, *SymEngine::zero)) {
+        return eq(*over_root, *SymEngine::zero)
+            ? closed("reduction_formula", direct)
+            : IntegralFormula{"reduction_formula", direct, over_root, first};
+    }
+    if (eq(*over_root, *SymEngine::zero)) {
+        return IntegralFormula{"reduction_formula", direct, over_root_and_x, second};
+    }
+    return IntegralFormula{
+        "reduction_formula", direct, one, add(mul(over_root, first), mul(over_root_and_x, second))
+    };
 }
 
 std::optional<IntegralFormula> parametric_formula(const Expr &f, const Var &x)
@@ -617,13 +679,83 @@ std::optional<NewVariable> shifted_variable(const Expr &f, const Var &x, const V
     return NewVariable{div(one, line->slope), SymEngine::expand(outer), inner};
 }
 
-// sqrt(x) and the other roots of one linear expression.
+struct LineRatio
+{
+    Line top;
+    Line bottom;
+    Expr determinant;
+};
+
+// (1 - x)/x, and also 1 - x over 1.
+std::optional<LineRatio> as_line_ratio(const Expr &expr, const Var &x)
+{
+    for (const auto &power : SymEngine::atoms<SymEngine::Pow>(*expr)) {
+        if (is_a<SymEngine::Rational>(*power->get_args().back()) && depends(power, x)) {
+            return std::nullopt;
+        }
+    }
+    Expr numerator;
+    Expr denominator;
+    SymEngine::as_numer_denom(expr, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+    const auto line = [&](const Expr &each) {
+        return depends(each, x) ? as_line(each, x) : std::optional(Line{SymEngine::zero, each});
+    };
+    const auto top = line(numerator);
+    const auto bottom = line(denominator);
+    if (!top || !bottom) {
+        return std::nullopt;
+    }
+    const auto determinant = SymEngine::expand(
+        sub(mul(top->slope, bottom->intercept), mul(top->intercept, bottom->slope))
+    );
+    return eq(*determinant, *SymEngine::zero) ? std::nullopt : std::optional(LineRatio{*top, *bottom, determinant});
+}
+
+// 1/(x*sqrt(q)) as 2/(u**2 - 4*c), for q = a*x**2 + b*x + c.
+std::optional<NewVariable> quadratic_root_variable(const Expr &f, const Var &x, const Var &u)
+{
+    const auto [quadratic, exponent] = base_and_exponent(mul(f, x));
+    if (!eq(*exponent, *div(minus_one, integer(2))) || !SymEngine::is_polynomial(*quadratic, {x})) {
+        return std::nullopt;
+    }
+    const auto q = coefficients_of(quadratic, x);
+    if (q.size() != 3 || eq(*q[0], *SymEngine::zero)) {
+        return std::nullopt;
+    }
+    const auto twice = mul(integer(2), q[0]);
+    return NewVariable{
+        integer(2),
+        div(one, sub(square(u), mul(integer(2), twice))),
+        div(add(mul(q[1], x), twice), SymEngine::sqrt(quadratic)),
+    };
+}
+
+// sqrt(x) and the other roots of one linear expression, or of the quotient of
+// two.
+int depth_of_roots(const Expr &f, const Var &x)
+{
+    if (!depends(f, x)) {
+        return 0;
+    }
+    int depth = 0;
+    const auto args = f->get_args();
+    for (const auto &arg : args) {
+        depth = std::max(depth, depth_of_roots(arg, x));
+    }
+    return depth + (is_a<SymEngine::Pow>(*f) && is_a<SymEngine::Rational>(*args.back()));
+}
+
 std::optional<NewVariable> root_variable(const Expr &f, const Var &x, const Var &u)
 {
+    // Each one doubles the degree of what is left to integrate.
+    constexpr int most_roots = 6;
+    if (depth_of_roots(f, x) > most_roots) {
+        return std::nullopt;
+    }
     std::vector<Expr> roots;
     collect(f, [&](const Expr &each) {
         const auto [base, exponent] = base_and_exponent(each);
-        return is_a<SymEngine::Rational>(*exponent) && as_line(base, x);
+        return is_a<SymEngine::Rational>(*exponent) && depends(base, x) && as_line_ratio(base, x);
     }, roots);
     if (roots.empty()) {
         return std::nullopt;
@@ -643,19 +775,24 @@ std::optional<NewVariable> root_variable(const Expr &f, const Var &x, const Var 
     if (index > 12) {
         return std::nullopt;
     }
-    const auto line = *as_line(inner, x);
+    const auto [top, bottom, determinant] = *as_line_ratio(inner, x);
     SymEngine::map_basic_basic in_u;
     for (const auto &root : roots) {
         in_u[root] = pow(u, mul(base_and_exponent(root).second, integer(index)));
     }
     const auto power = pow(u, integer(index));
-    const auto old = div(sub(power, line.intercept), line.slope);
+    const bool flip = !eq(*bottom.slope, *SymEngine::zero) && !SymEngine::could_extract_minus(*bottom.slope);
+    const Expr sign = flip ? minus_one : one;
+    const auto under = SymEngine::expand(mul(sign, sub(top.slope, mul(bottom.slope, power))));
+    const auto old = div(mul(sign, sub(mul(bottom.intercept, power), top.intercept)), under);
     auto outer = SymEngine::subs(f, in_u);
     outer = SymEngine::subs(outer, {{inner, power}});
     outer = SymEngine::subs(outer, {{x, old}});
+    const auto scale = div(determinant, square(under));
+    const bool is_line = !depends(scale, u);
     return NewVariable{
-        div(integer(index), line.slope),
-        mul(outer, pow(u, integer(index - 1))),
+        mul(integer(index), is_line ? scale : determinant),
+        mul(mul(outer, pow(u, integer(index - 1))), is_line ? Expr(one) : pow(under, integer(-2))),
         pow(inner, div(one, integer(index))),
     };
 }
@@ -838,7 +975,7 @@ std::vector<NewVariable> new_variables(const Expr &f, const Var &x, const Var &u
 {
     std::vector<NewVariable> found;
     for (const auto rule : {circular_variable, function_variable, power_variable, shifted_variable, root_variable,
-                            exponential_variable, logarithm_variable, half_angle_variable}) {
+                            quadratic_root_variable, exponential_variable, logarithm_variable, half_angle_variable}) {
         if (auto variable = rule(f, x, u)) {
             found.push_back(std::move(*variable));
         }

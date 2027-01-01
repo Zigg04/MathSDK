@@ -88,6 +88,8 @@ void collect_powers(const Expr &expr, const Var &x, SymEngine::set_basic &powers
     }
 }
 
+} // namespace
+
 // SymEngine leaves log(8)/log(2) as it is, so 2**x = 8 would not give x = 3.
 Expr logarithm(const Expr &value, const Expr &base)
 {
@@ -97,7 +99,7 @@ Expr logarithm(const Expr &value, const Expr &base)
     const double estimate = std::log(SymEngine::eval_double(*value)) / std::log(SymEngine::eval_double(*base));
     for (long denominator = 1; denominator <= 12; ++denominator) {
         const double scaled = estimate * static_cast<double>(denominator);
-        if (std::abs(scaled - std::round(scaled)) < 1e-9) {
+        if (std::abs(scaled) < 1e9 && std::abs(scaled - std::round(scaled)) < 1e-9) {
             const auto exponent = SymEngine::Rational::from_two_ints(
                 static_cast<long>(std::round(scaled)),
                 denominator
@@ -111,13 +113,8 @@ Expr logarithm(const Expr &value, const Expr &base)
     return SymEngine::div(SymEngine::log(value), SymEngine::log(base));
 }
 
-struct Substitution
+namespace
 {
-    Expr defined_as;
-    Expr base;
-    Expr exponent;
-    SymEngine::map_basic_basic replacements;
-};
 
 bool positive_constant(const Expr &base)
 {
@@ -125,8 +122,13 @@ bool positive_constant(const Expr &base)
         return false;
     }
     const double value = SymEngine::eval_double(*base);
-    return value > 0 && value != 1;
+    if (std::abs(value - 1) < 1e-9 && is_zero_to_100_digits(SymEngine::sub(base, SymEngine::one))) {
+        throw SymEngine::NotImplementedError(str(base) + " is 1, which has no logarithm to divide by");
+    }
+    return value > 0;
 }
+
+} // namespace
 
 // A single power, such as 2**(x + 1) or 2**(x**2 - 3*x), becomes t itself.
 // Several powers of one base become powers of t = base**(x/q), so that
@@ -189,8 +191,6 @@ bool find_substitution(const Expr &f, const Var &x, const Var &t, Substitution &
     return true;
 }
 
-} // namespace
-
 // exp(log(10)) stays as written in SymEngine; 10 is what the step shows.
 Expr exponential_of(const Expr &exponent)
 {
@@ -217,24 +217,6 @@ Expr exponential_of(const Expr &exponent)
     return result;
 }
 
-namespace
-{
-
-bool positive_at(const Expr &expr, const Var &x, const Expr &root)
-{
-    const auto value = SymEngine::subs(expr, {{x, root}});
-    if (equivalent(value, SymEngine::zero)) {
-        return false;
-    }
-    try {
-        return SymEngine::eval_double(*value) > 0;
-    } catch (const SymEngine::SymEngineException &) {
-        return false;
-    }
-}
-
-} // namespace
-
 bool solved_for(const Expr &lhs, const Expr &rhs, const Var &x)
 {
     return SymEngine::eq(*lhs, *x) && !SymEngine::has_symbol(*rhs, *x);
@@ -258,6 +240,19 @@ bool linear_in(const Expr &expr, const Var &x, Expr &slope, Expr &offset)
     return !SymEngine::has_symbol(*offset, *x);
 }
 
+// For t = 8**(1/5), mixed_roots gives x = 3/5 instead of log(8**(1/5))/log(2).
+static bool has_high_root(const Expr &value)
+{
+    for (const auto &power : SymEngine::atoms<SymEngine::Pow>(*value)) {
+        const auto exponent = SymEngine::down_cast<const SymEngine::Pow &>(*power).get_exp();
+        if (SymEngine::is_a<SymEngine::Rational>(*exponent)
+            && SymEngine::down_cast<const SymEngine::Rational &>(*exponent).get_den()->as_integer_class() > 2) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool exponential_roots(
     const std::string &equation,
     const Expr &zero_form,
@@ -278,7 +273,7 @@ bool exponential_roots(
     Expr numerator;
     Expr denominator;
     SymEngine::as_numer_denom(in_t, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
-    numerator = SymEngine::expand(numerator);
+    numerator = without_hidden_zeros(SymEngine::expand(numerator), t);
     if (!SymEngine::is_polynomial(*numerator, SymEngine::set_basic{t})) {
         return false;
     }
@@ -288,6 +283,7 @@ bool exponential_roots(
 
     std::vector<Expr> t_roots;
     std::vector<Expr> positive;
+    const bool is_high_degree = polynomial_degree(numerator, t) > 4;
     for (const auto &root : polynomial_roots(numerator, t)) {
         if (equivalent(SymEngine::subs(denominator, {{t, root}}), SymEngine::zero)) {
             continue;
@@ -295,6 +291,9 @@ bool exponential_roots(
         t_roots.push_back(root);
         double value = 0;
         if (real_root(root, value) && value > 0) {
+            if (is_high_degree && has_high_root(root)) {
+                throw SymEngine::NotImplementedError("the polynomial " + str(numerator) + " has no simple roots");
+            }
             positive.push_back(root);
         }
     }
@@ -346,17 +345,8 @@ bool exponential_roots(
     return true;
 }
 
-bool logarithmic_roots(
-    const std::string &equation,
-    const Expr &zero_form,
-    const Var &x,
-    std::vector<Expr> &roots,
-    StepTrace *trace
-)
+std::optional<WithoutLogarithms> without_logarithms(const Expr &zero_form, const Var &x)
 {
-    if (SymEngine::free_symbols(*zero_form).size() != 1) {
-        return false;
-    }
     std::vector<std::pair<Expr, Expr>> logs;
     Expr constant = SymEngine::zero;
     for (const auto &term : terms_of(SymEngine::expand(zero_form))) {
@@ -371,18 +361,18 @@ bool logarithmic_roots(
             if (argument.is_null() && SymEngine::is_a<SymEngine::Log>(*factor)) {
                 argument = SymEngine::down_cast<const SymEngine::Log &>(*factor).get_arg();
             } else if (SymEngine::has_symbol(*factor, *x)) {
-                return false;
+                return std::nullopt;
             } else {
                 coefficient = SymEngine::mul(coefficient, factor);
             }
         }
         if (argument.is_null() || !SymEngine::has_symbol(*argument, *x)) {
-            return false;
+            return std::nullopt;
         }
         logs.emplace_back(coefficient, argument);
     }
     if (logs.empty()) {
-        return false;
+        return std::nullopt;
     }
 
     const auto first = logs.front().first;
@@ -391,7 +381,7 @@ bool logarithmic_roots(
     for (const auto &[coefficient, argument] : logs) {
         const auto ratio = SymEngine::div(coefficient, first);
         if (!is_rational_number(ratio)) {
-            return false;
+            return std::nullopt;
         }
         if (SymEngine::is_a<SymEngine::Rational>(*ratio)) {
             const auto denominator = SymEngine::down_cast<const SymEngine::Rational &>(*ratio).get_den();
@@ -410,6 +400,29 @@ bool logarithmic_roots(
             right = SymEngine::mul(right, SymEngine::pow(logs[i].second, SymEngine::neg(power)));
         }
     }
+    std::vector<Expr> arguments;
+    for (const auto &log : logs) {
+        arguments.push_back(log.second);
+    }
+    return WithoutLogarithms{arguments, left, right};
+}
+
+bool logarithmic_roots(
+    const std::string &equation,
+    const Expr &zero_form,
+    const Var &x,
+    std::vector<Expr> &roots,
+    StepTrace *trace
+)
+{
+    if (SymEngine::free_symbols(*zero_form).size() != 1) {
+        return false;
+    }
+    const auto simpler = without_logarithms(zero_form, x);
+    if (!simpler) {
+        return false;
+    }
+    const auto &[arguments, left, right] = *simpler;
     Expr numerator;
     Expr denominator;
     SymEngine::as_numer_denom(
@@ -417,7 +430,7 @@ bool logarithmic_roots(
         SymEngine::outArg(numerator),
         SymEngine::outArg(denominator)
     );
-    numerator = SymEngine::expand(numerator);
+    numerator = without_hidden_zeros(SymEngine::expand(numerator), x);
     if (!SymEngine::is_polynomial(*numerator, SymEngine::set_basic{x})) {
         return false;
     }
@@ -430,8 +443,8 @@ bool logarithmic_roots(
     const auto candidates = real_roots(numerator, x);
     roots.clear();
     for (const auto &root : candidates) {
-        const bool defined = std::all_of(logs.begin(), logs.end(), [&](const auto &log) {
-            return positive_at(log.second, x, root);
+        const bool defined = std::all_of(simpler->arguments.begin(), simpler->arguments.end(), [&](const auto &argument) {
+            return is_defined_at({{}, {}, {argument}, {}}, x, root);
         });
         if (defined) {
             roots.push_back(root);
@@ -440,7 +453,7 @@ bool logarithmic_roots(
 
     if (trace != nullptr) {
         std::string domain;
-        for (const auto &[coefficient, argument] : logs) {
+        for (const auto &argument : arguments) {
             domain += (domain.empty() ? "" : ", ") + str(argument) + " > 0";
         }
         const auto [lhs, rhs] = sides(equation);

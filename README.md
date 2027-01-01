@@ -16,9 +16,9 @@ answer.
 - Exact evaluation of arithmetic, fractions, powers, roots, constants and
   symbolic expressions
 - Substitution and numeric evaluation
-- Derivatives of any order, one- or two-sided limits, indefinite and definite
+- Derivatives of order 1 to 10, one- or two-sided limits, indefinite and definite
   integrals, Taylor/Laurent series
-- Single-variable equations and linear systems
+- Single-variable equations, linear systems and nonlinear ones of two equations
 - Long division of polynomials
 - Determinant, inverse, transpose, addition and multiplication of dense
   matrices
@@ -84,27 +84,39 @@ opened through the platform's own dynamic-library APIs (e.g. Dart's
 | `math_sdk_substitute` | Substitutes a symbol with a value (numeric or symbolic), then canonicalizes. |
 | `math_sdk_evaluate_numeric` | Evaluates to a `double`. |
 | `math_sdk_evaluate_digits` | Evaluates to 1–100 significant digits, computed at two precisions so that no digit shown is noise. |
-| `math_sdk_derivative` | Derivative with respect to a symbol, any order. |
-| `math_sdk_solve` | Single-variable equation solving: polynomial and rational equations, and exponential and logarithmic ones that reduce to them; finite root sets only. |
+| `math_sdk_derivative` | Derivative with respect to a symbol, of order 1 to 10. |
+| `math_sdk_implicit_derivative` | First or second derivative of a variable that an equation relates to another, such as `-x/y` for `x**2 + y**2 = 1`. |
+| `math_sdk_solve` | Single-variable equation solving: polynomial and rational equations, and those with roots, absolute values, exponentials and logarithms, such as `sqrt(x + 7) = x - 5` or `sqrt(x) + sin(x) = 1`; finite root sets only. |
+| `math_sdk_solve_parametric` | Solves an equation with letters, such as `sqrt(x) = a`, `sin(x) = a`, `x*exp(x) = a`, `x**3 + a*x = b` or `x**4 + a*x = 3`, and gives the conditions on them that each solution needs, such as `a >= 0`. |
 | `math_sdk_solve_numeric` | Real roots of any equation in an interval, as decimals with 15 significant digits, where `math_sdk_solve` has no exact roots. |
 | `math_sdk_sample` | Points of a curve between two bounds, in stretches ready to draw: broken where the curve does not exist and at asymptotes, with more points where it bends. |
-| `math_sdk_solve_inequality` | Polynomial and rational inequalities with `<`, `<=`, `>` or `>=`, as a JSON array of intervals with exact bounds. |
-| `math_sdk_solve_trigonometric` | General solution of an equation in one of `sin`, `cos` or `tan` of `a*x + b`, as families `value + k*period`. |
-| `math_sdk_solve_linear_system` | Linear systems by Cramer's rule; with rational coefficients, also those without a unique solution, by Gauss-Jordan elimination (each free variable maps to itself; an inconsistent system is `MATHSDK_STATUS_DOMAIN_ERROR`). |
+| `math_sdk_solve_inequality` | Inequalities with `<`, `<=`, `>` or `>=`, polynomial, rational or with roots, absolute values, exponentials and logarithms, such as `sqrt(x) < 2` or `2**x > 8`, as a JSON array of intervals with exact bounds. |
+| `math_sdk_solve_trigonometric_inequality` | An inequality that repeats, such as `sin(x) > 1/2`, as its period and the intervals of one turn. |
+| `math_sdk_study` | What a function does: domain, symmetry, intercepts, discontinuities, asymptotes, where it grows, maxima and minima, concavity and inflections. |
+| `math_sdk_solve_trigonometric` | General solution of an equation in one of `sin`, `cos` or `tan` of `a*x + b`, or that reduces to one, such as `sin(2*x) = cos(x)` or `sqrt(sin(x)) + cos(x) = 1`, as families `value + k*period`. |
+| `math_sdk_solve_linear_system` | Linear systems; with rational coefficients, also those without a unique solution, by Gauss-Jordan elimination (each free variable maps to itself; an inconsistent system is `MATHSDK_STATUS_DOMAIN_ERROR`). |
+| `math_sdk_solve_nonlinear_system` | Real solutions of two equations in two variables that do not have to be linear, such as `x**2 + y**2 = 25; x*y = 12`, by elimination or substitution, as a JSON array of pairs. |
 | `math_sdk_limit` | Limit of an expression at a point, one- or two-sided, or at an infinity, by series expansion and by comparing how fast each part grows. |
-| `math_sdk_integral` | Indefinite or definite integral over a fixed rule table (powers, exp/log, trigonometric, hyperbolic and inverse functions, roots of quadratics, substitution, integration by parts, polynomial division, partial fractions), verified by differentiating the result back. A definite value is also checked by numerical integration. Bounds may be `oo` or `-oo`; an integral that diverges or runs where the integrand is not real is `MATHSDK_STATUS_DOMAIN_ERROR`, and its `_steps` variant explains why it diverges. |
+| `math_sdk_integral` | Indefinite or definite integral over a fixed rule table (powers, exp/log, trigonometric, hyperbolic and inverse functions, roots of quadratics, substitution, integration by parts, polynomial division, partial fractions; absolute values between bounds), verified by differentiating the result back. A definite value is also checked by numerical integration. Bounds may be `oo` or `-oo`; an integral that diverges or runs where the integrand is not real is `MATHSDK_STATUS_DOMAIN_ERROR`, and its `_steps` variant explains why it diverges. |
+| `math_sdk_integral_numeric` | A definite integral in decimals, also without an elementary antiderivative, such as that of `exp(-x**2)`, with the number of digits that are proven right. |
+| `math_sdk_evaluate_integrals` | An expression with definite integrals in decimals, such as `Integral(exp(-x**2), x, 0, 1) + 1`, with the number of digits that are proven right. |
 | `math_sdk_series` | Taylor/Laurent expansion of an expression around a point. |
-| `math_sdk_matrix_op` | Determinant, inverse, transpose, addition, multiplication on dense matrices. |
+| `math_sdk_matrix_op` | Determinant, inverse, transpose, addition, multiplication on dense matrices. The inverse of a singular matrix is `MATHSDK_STATUS_DOMAIN_ERROR`. |
+| `math_sdk_eigen` | Characteristic polynomial, eigenvalues and eigenvectors of a matrix up to 8x8 with rational entries, and whether it is diagonalizable. |
 | `math_sdk_ode_solve_separable` | Closed-form solution of a separable first-order ODE. |
+| `math_sdk_ode_solve` | A separable first-order equation as it is written, such as `Derivative(y, x) = x*y`, solved for `y`, with an optional initial condition. |
+| `math_sdk_series_convergence` | Whether a series converges, absolutely or not, the test that decides, and the sum of geometric and telescoping ones. |
 | `math_sdk_prime_factors` | Prime factorization of an integer from 1 to 10¹². |
 | `math_sdk_divide_polynomials` | Quotient and remainder of two polynomials, with the layout of the long division in the steps. |
-| `math_sdk_solve_linear_system_method_steps` | The steps of a system of two equations in two variables by `elimination` or `substitution`, instead of Cramer's rule. |
-| `math_sdk_*_steps` | A step-by-step variant of each of these operations (`substitute`, `derivative`, `solve`, `solve_linear_system`, `solve_inequality`, `solve_trigonometric`, `limit`, `integral`, `series`, `matrix_op`, `ode_solve_separable`, `prime_factors`, `divide_polynomials`) that returns the same result plus a JSON array of `{before, after, rule}` steps. |
+| `math_sdk_solve_linear_system_method_steps` | The steps of a system by `gauss_jordan` or `cramer`, or, with two equations in two variables, by `elimination` or `substitution`. |
+| `math_sdk_*_steps` | A step-by-step variant of each of these operations (`substitute`, `derivative`, `implicit_derivative`, `solve`, `solve_parametric`, `solve_linear_system`, `solve_nonlinear_system`, `solve_inequality`, `solve_trigonometric_inequality`, `solve_trigonometric`, `study`, `limit`, `integral`, `series`, `matrix_op`, `eigen`, `ode_solve_separable`, `ode_solve`, `series_convergence`, `prime_factors`, `divide_polynomials`) that returns the same result plus a JSON array of `{before, after, rule}` steps. |
 | `math_sdk_equivalent` | Whether two expressions take the same value where both are defined, and the values where only one of them is defined. |
 | `math_sdk_free_string` | Releases a string returned by any of the above. |
 
 ## Documentation
 
+- [`docs/COVERAGE.md`](docs/COVERAGE.md) — what is solved and what is not yet, by
+  kind of problem. `native/tests/check_coverage.py` runs every call of it.
 - [`native/include/mathsdk/math_sdk.h`](native/include/mathsdk/math_sdk.h) —
   each function's exact coverage, ceiling, and error behavior, as a comment
   directly above its declaration. Read that comment before assuming a
@@ -158,6 +170,24 @@ $cmake = "$env:LOCALAPPDATA\Android\Sdk\cmake\3.22.1\bin\cmake.exe"
   -C Release --output-on-failure
 ```
 
+Compare that build with [mpmath](https://mpmath.org), which needs Python 3.10 or
+later:
+
+```powershell
+python -m pip install mpmath
+python native\tests\compare_mpmath.py --seed 7
+python native\tests\check_coverage.py
+python native\tests\compare_mpmath.py --case solve "x**2/x = 0" x
+```
+
+It asks for about 700 random answers and checks each one numerically, without
+MathSDK: that every solution solves the equation as it was typed and that none
+is missing. It takes about a minute and exits with 1 when an answer is false,
+misses a solution, crashes or hangs. `unsolved` counts
+`MATHSDK_STATUS_NOT_IMPLEMENTED`, and `unchecked` the answers it could not
+decide. It does not check the steps, only that they come with the same result.
+Run it with `--self-test` after changing the script.
+
 Android, repeated for each ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`):
 
 ```powershell
@@ -187,7 +217,9 @@ public header and depends only on `libm.so`, `libdl.so`, and `libc.so`.
 
 ## Design constraints
 
-- SymEngine `v0.14.0` and Boost `1.80.0` remain pinned.
+- SymEngine `v0.14.0`, Boost `1.80.0` and mimalloc `v3.7.3` remain pinned.
+- On Android, C++ allocations go through mimalloc; other platforms use the
+  system allocator.
 - `boostmp` is the only integer backend; GMP is not part of the runtime.
 - SymEngine is built thread-safe and linked statically into MathSDK.
 - The exported ABI is C-compatible and exception-free.
@@ -211,6 +243,7 @@ public header and depends only on `libm.so`, `libdl.so`, and `libc.so`.
 
 ## License
 
-MIT — see [`LICENSE`](LICENSE). MathSDK statically links SymEngine (MIT) and
-Boost (Boost Software License 1.0); their notices are reproduced in
+MIT — see [`LICENSE`](LICENSE). MathSDK statically links SymEngine (MIT),
+Boost (Boost Software License 1.0) and, on Android, mimalloc (MIT); their
+notices are reproduced in
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

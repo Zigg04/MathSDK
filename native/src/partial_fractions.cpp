@@ -1,6 +1,7 @@
 #include "steps.h"
 
 #include <algorithm>
+#include <numeric>
 
 #include <symengine/add.h>
 #include <symengine/integer.h>
@@ -61,15 +62,19 @@ Expr quadratic_factor(const Expr &poly, const std::vector<Expr> &coefficients, c
     }
     const long long points[] = {1, -1, 2, -2};
     long long at[] = {0, 0, 0, 0};
+    std::vector<long long> numbers;
     for (auto power = coefficients.size(); power-- > 0;) {
         if (!small_integer(coefficients[power], constant)) {
             return Expr();
         }
         leading = power + 1 == coefficients.size() ? constant : leading;
+        numbers.push_back(constant);
         for (int i = 0; i < 4; ++i) {
             at[i] = at[i] * points[i] + constant;
         }
     }
+    // The remainder times a power of `a`, modulo a prime: dividing the polynomials
+    // themselves takes a thousand times longer.
     const auto may_divide = [&](long long a, long long b, long long c) {
         for (int i = 1; i < 4; ++i) {
             const auto value = (a * points[i] + b) * points[i] + c;
@@ -77,7 +82,20 @@ Expr quadratic_factor(const Expr &poly, const std::vector<Expr> &coefficients, c
                 return false;
             }
         }
-        return true;
+        constexpr long long prime = 2147483647;
+        a %= prime;
+        b %= prime;
+        c %= prime;
+        long long of_x = 0;
+        long long alone = 0;
+        long long scale = 1;
+        for (const auto number : numbers) {
+            scale = scale * a % prime;
+            const auto next = (a * alone - b * of_x) % prime;
+            alone = (scale * number - c * of_x) % prime;
+            of_x = next;
+        }
+        return of_x == 0 && alone == 0;
     };
     const auto as = divisors(leading);
     const auto cs = divisors(constant);
@@ -231,6 +249,41 @@ void match_coefficients(const Expr &numerator, const Var &x, std::vector<Fractio
 }
 
 } // namespace
+
+Expr binomial_factor(const Expr &poly, const Var &x)
+{
+    const auto coefficients = coefficients_of(poly, x);
+    std::size_t step = 0;
+    for (std::size_t power = 1; power < coefficients.size(); ++power) {
+        step = eq(*coefficients[power], *SymEngine::zero) ? step : std::gcd(step, power);
+    }
+    if (step < 2) {
+        return Expr();
+    }
+    std::vector<Expr> of_power;
+    for (std::size_t power = 0; power < coefficients.size(); power += step) {
+        of_power.push_back(coefficients[power]);
+    }
+    const auto root = rational_root(polynomial_from(of_power, x), x, of_power);
+    if (root.is_null()) {
+        return Expr();
+    }
+    Expr numerator;
+    Expr denominator;
+    SymEngine::as_numer_denom(root, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+    const auto power = SymEngine::pow(x, SymEngine::integer(static_cast<long>(step)));
+    return SymEngine::sub(SymEngine::mul(denominator, power), numerator);
+}
+
+Expr quadratic_factor(const Expr &poly, const Var &x)
+{
+    const auto coefficients = coefficients_of(poly, x);
+    if (!all_rational(coefficients)) {
+        return Expr();
+    }
+    const auto primitive = SymEngine::expand(SymEngine::div(poly, content_of(coefficients)));
+    return quadratic_factor(primitive, coefficients_of(primitive, x), x);
+}
 
 Expr Factorization::product() const
 {

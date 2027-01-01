@@ -208,6 +208,49 @@ final class MathSdk {
     }
   }
 
+  /// The derivative of [dependent] with respect to [variable] where [equation]
+  /// relates the two, such as `-x/y` for `x^2 + y^2 = 1`. With [order] 2, the
+  /// second one: `-1/y**3`. Any other letter is a constant.
+  ///
+  /// Throws a [MathSdkException] with
+  /// [MathSdkStatus.MATHSDK_STATUS_DOMAIN_ERROR] when [dependent] is not in the
+  /// equation, and with [MathSdkStatus.MATHSDK_STATUS_NOT_IMPLEMENTED] when no
+  /// point of the curve is found where it has a derivative, as in
+  /// `x^2 + y^2 = -1`.
+  String implicitDerivative({
+    required String equation,
+    String variable = 'x',
+    String dependent = 'y',
+    int order = 1,
+  }) {
+    final nativeEquation = equation.toNativeChar();
+    final nativeVariable = variable.toNativeChar();
+    final nativeDependent = dependent.toNativeChar();
+    final resultOut = calloc<Pointer<Char>>();
+    final errorOut = calloc<Pointer<Char>>();
+
+    try {
+      final status = _bindings.math_sdk_implicit_derivative(
+        nativeEquation,
+        nativeVariable,
+        nativeDependent,
+        order,
+        resultOut,
+        errorOut,
+      );
+      _throwIfError(status, errorOut);
+      return resultOut.value.readDartString();
+    } finally {
+      _bindings.math_sdk_free_string(resultOut.value);
+      _bindings.math_sdk_free_string(errorOut.value);
+      calloc.free(nativeEquation);
+      calloc.free(nativeVariable);
+      calloc.free(nativeDependent);
+      calloc.free(resultOut);
+      calloc.free(errorOut);
+    }
+  }
+
   /// Solves a single-variable [equation] for [variable]. Finite root sets
   /// only.
   String solve({required String equation, required String variable}) {
@@ -236,7 +279,8 @@ final class MathSdk {
   }
 
   /// Solves a linear system of [equations] for [variables]. Without a unique
-  /// solution, each free variable maps to itself; with none it throws.
+  /// solution, each free variable maps to itself; with none it throws. With
+  /// letters in the coefficients, it holds where their determinant is not 0.
   String solveLinearSystem({
     required String equations,
     required String variables,
@@ -265,9 +309,39 @@ final class MathSdk {
     }
   }
 
-  /// Limit of [expression] as [variable] approaches [target], computed via
-  /// series expansion. [direction] is `0` for two-sided, negative for
-  /// left-sided, positive for right-sided.
+  /// The real solutions of a system of two [equations] in two [variables] that
+  /// does not have to be linear, as a JSON array with an object for each one.
+  String solveNonlinearSystem({
+    required String equations,
+    required String variables,
+  }) {
+    final nativeEquations = equations.toNativeChar();
+    final nativeVariables = variables.toNativeChar();
+    final resultOut = calloc<Pointer<Char>>();
+    final errorOut = calloc<Pointer<Char>>();
+
+    try {
+      final status = _bindings.math_sdk_solve_nonlinear_system(
+        nativeEquations,
+        nativeVariables,
+        resultOut,
+        errorOut,
+      );
+      _throwIfError(status, errorOut);
+      return resultOut.value.readDartString();
+    } finally {
+      _bindings.math_sdk_free_string(resultOut.value);
+      _bindings.math_sdk_free_string(errorOut.value);
+      calloc.free(nativeEquations);
+      calloc.free(nativeVariables);
+      calloc.free(resultOut);
+      calloc.free(errorOut);
+    }
+  }
+
+  /// Limit of [expression] as [variable] approaches [target]. [direction] is `0` for two-sided, negative for
+  /// left-sided, positive for right-sided. Two-sided, where the expression only
+  /// has values on one side, as `sqrt(x)` at `0`, it is the limit from that one.
   String limit({
     required String expression,
     required String variable,
@@ -521,6 +595,64 @@ final class MathSdk {
     }
   }
 
+  String integralNumeric({
+    required String expression,
+    required String variable,
+    required String lowerBound,
+    required String upperBound,
+  }) {
+    final nativeExpression = expression.toNativeChar();
+    final nativeVariable = variable.toNativeChar();
+    final nativeLower = lowerBound.toNativeChar();
+    final nativeUpper = upperBound.toNativeChar();
+    final resultOut = calloc<Pointer<Char>>();
+    final errorOut = calloc<Pointer<Char>>();
+
+    try {
+      final status = _bindings.math_sdk_integral_numeric(
+        nativeExpression,
+        nativeVariable,
+        nativeLower,
+        nativeUpper,
+        resultOut,
+        errorOut,
+      );
+      _throwIfError(status, errorOut);
+      return resultOut.value.readDartString();
+    } finally {
+      _bindings.math_sdk_free_string(resultOut.value);
+      _bindings.math_sdk_free_string(errorOut.value);
+      calloc.free(nativeExpression);
+      calloc.free(nativeVariable);
+      calloc.free(nativeLower);
+      calloc.free(nativeUpper);
+      calloc.free(resultOut);
+      calloc.free(errorOut);
+    }
+  }
+
+  String evaluateIntegrals(String expression) {
+    final nativeExpression = expression.toNativeChar();
+    final resultOut = calloc<Pointer<Char>>();
+    final errorOut = calloc<Pointer<Char>>();
+
+    try {
+      final status = _bindings.math_sdk_evaluate_integrals(
+        nativeExpression,
+        resultOut,
+        errorOut,
+      );
+      _throwIfError(status, errorOut);
+      return resultOut.value.readDartString();
+    } finally {
+      _bindings.math_sdk_free_string(resultOut.value);
+      _bindings.math_sdk_free_string(errorOut.value);
+      calloc.free(nativeExpression);
+      calloc.free(resultOut);
+      calloc.free(errorOut);
+    }
+  }
+
   /// The curve [expression] between [lower] and [upper] as the raw JSON
   /// string; `sampleCurve` parses it.
   ///
@@ -585,6 +717,113 @@ final class MathSdk {
       _bindings.math_sdk_free_string(resultOut.value);
       _bindings.math_sdk_free_string(errorOut.value);
       calloc.free(nativeInequality);
+      calloc.free(nativeVariable);
+      calloc.free(resultOut);
+      calloc.free(errorOut);
+    }
+  }
+
+  /// Solves an [inequality] that repeats, such as `sin(x) > 1/2`. Returns JSON
+  /// with the period and the intervals of one turn; prefer
+  /// [MathSdkTyped.solveTrigonometricIntervals].
+  String solveTrigonometricInequality({
+    required String inequality,
+    required String variable,
+  }) => _withResult(
+    [inequality, variable],
+    (args, resultOut, errorOut) =>
+        _bindings.math_sdk_solve_trigonometric_inequality(
+          args[0],
+          args[1],
+          resultOut,
+          errorOut,
+        ),
+  );
+
+  /// Studies [expression] as a function of [variable]: domain, symmetry, zeros,
+  /// asymptotes, where it grows and how it bends. Returns JSON; prefer
+  /// [MathSdkTyped.studyFunction].
+  String study({required String expression, required String variable}) =>
+      _withResult(
+        [expression, variable],
+        (args, resultOut, errorOut) => _bindings.math_sdk_study(
+          args[0],
+          args[1],
+          resultOut,
+          errorOut,
+        ),
+      );
+
+  /// Finds the eigenvalues and eigenvectors of a square [matrix] with rational
+  /// entries, written as in [matrixOp]. Returns JSON; prefer
+  /// [MathSdkTyped.eigenvaluesOf].
+  String eigen(String matrix) => _withResult(
+    [matrix],
+    (args, resultOut, errorOut) =>
+        _bindings.math_sdk_eigen(args[0], resultOut, errorOut),
+  );
+
+  /// Solves a separable differential [equation], written with
+  /// `Derivative(y, x)`, through the point of [initialX] and [initialY] when
+  /// they are given. Returns JSON; prefer [MathSdkTyped.solveDifferential].
+  String solveOde({
+    required String equation,
+    String xVariable = 'x',
+    String yVariable = 'y',
+    String? initialX,
+    String? initialY,
+  }) => _withResult(
+    [equation, xVariable, yVariable, initialX, initialY],
+    (args, resultOut, errorOut) => _bindings.math_sdk_ode_solve(
+      args[0],
+      args[1],
+      args[2],
+      args[3],
+      args[4],
+      resultOut,
+      errorOut,
+    ),
+  );
+
+  /// Whether the sum of [term] from [start] to infinity converges. Returns
+  /// JSON; prefer [MathSdkTyped.convergenceOfSeries].
+  String seriesConvergence({
+    required String term,
+    String variable = 'n',
+    int start = 1,
+  }) => _withResult(
+    [term, variable, '$start'],
+    (args, resultOut, errorOut) => _bindings.math_sdk_series_convergence(
+      args[0],
+      args[1],
+      args[2],
+      resultOut,
+      errorOut,
+    ),
+  );
+
+  String solveParametric({
+    required String equation,
+    required String variable,
+  }) {
+    final nativeEquation = equation.toNativeChar();
+    final nativeVariable = variable.toNativeChar();
+    final resultOut = calloc<Pointer<Char>>();
+    final errorOut = calloc<Pointer<Char>>();
+
+    try {
+      final status = _bindings.math_sdk_solve_parametric(
+        nativeEquation,
+        nativeVariable,
+        resultOut,
+        errorOut,
+      );
+      _throwIfError(status, errorOut);
+      return resultOut.value.readDartString();
+    } finally {
+      _bindings.math_sdk_free_string(resultOut.value);
+      _bindings.math_sdk_free_string(errorOut.value);
+      calloc.free(nativeEquation);
       calloc.free(nativeVariable);
       calloc.free(resultOut);
       calloc.free(errorOut);
@@ -712,6 +951,27 @@ final class MathSdk {
         ),
   );
 
+  /// [implicitDerivative], plus a JSON trace: both sides are differentiated and
+  /// `Derivative(y, x)` is solved for.
+  (String result, String stepsJson) implicitDerivativeSteps({
+    required String equation,
+    String variable = 'x',
+    String dependent = 'y',
+    int order = 1,
+  }) => _withSteps(
+    [equation, variable, dependent],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_implicit_derivative_steps(
+          args[0],
+          args[1],
+          args[2],
+          order,
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
+  );
+
   /// [solve], plus a JSON trace of how the roots were found.
   (String result, String stepsJson) solveSteps({
     required String equation,
@@ -727,8 +987,11 @@ final class MathSdk {
     ),
   );
 
-  /// [solveLinearSystem], plus a JSON trace of Cramer's rule, or of
-  /// Gauss-Jordan elimination when the solution is not unique.
+  /// [solveLinearSystem], plus a JSON trace of Gauss-Jordan elimination with
+  /// three or more variables and rational coefficients, or when the solution is
+  /// not unique, and of Cramer's rule otherwise.
+  ///
+  /// Throws a [MathSdkNoAnswerException] when the system has no solution.
   (String result, String stepsJson) solveLinearSystemSteps({
     required String equations,
     required String variables,
@@ -744,8 +1007,25 @@ final class MathSdk {
         ),
   );
 
-  /// [solveLinearSystem], plus a JSON trace of [method], `elimination` or
-  /// `substitution`. For two equations in two variables with rational
+  /// [solveNonlinearSystem], plus a JSON trace by elimination or substitution.
+  (String result, String stepsJson) solveNonlinearSystemSteps({
+    required String equations,
+    required String variables,
+  }) => _withSteps(
+    [equations, variables],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_solve_nonlinear_system_steps(
+          args[0],
+          args[1],
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
+  );
+
+  /// [solveLinearSystem], plus a JSON trace of [method]: `gauss_jordan`, with
+  /// rational coefficients; `cramer`, with a unique solution; or `elimination` or
+  /// `substitution`, for two equations in two variables with rational
   /// coefficients and a unique solution.
   (String result, String stepsJson) solveLinearSystemMethodSteps({
     required String equations,
@@ -803,6 +1083,7 @@ final class MathSdk {
       stepsOut,
       errorOut,
     ),
+    isIntegral: true,
   );
 
   /// [series], plus a JSON trace of the Taylor terms.
@@ -825,6 +1106,8 @@ final class MathSdk {
   );
 
   /// [matrixOp], plus a JSON trace of the operation.
+  ///
+  /// Throws a [MathSdkNoAnswerException] when the matrix has no inverse.
   (String result, String stepsJson) matrixOpSteps({
     required String operation,
     required String matrixA,
@@ -869,6 +1152,93 @@ final class MathSdk {
     [inequality, variable],
     (args, resultOut, stepsOut, errorOut) =>
         _bindings.math_sdk_solve_inequality_steps(
+          args[0],
+          args[1],
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
+  );
+
+  (String result, String stepsJson) solveTrigonometricInequalitySteps({
+    required String inequality,
+    required String variable,
+  }) => _withSteps(
+    [inequality, variable],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_solve_trigonometric_inequality_steps(
+          args[0],
+          args[1],
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
+  );
+
+  (String result, String stepsJson) studySteps({
+    required String expression,
+    required String variable,
+  }) => _withSteps(
+    [expression, variable],
+    (args, resultOut, stepsOut, errorOut) => _bindings.math_sdk_study_steps(
+      args[0],
+      args[1],
+      resultOut,
+      stepsOut,
+      errorOut,
+    ),
+  );
+
+  (String result, String stepsJson) eigenSteps(String matrix) => _withSteps(
+    [matrix],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_eigen_steps(args[0], resultOut, stepsOut, errorOut),
+  );
+
+  (String result, String stepsJson) solveOdeSteps({
+    required String equation,
+    String xVariable = 'x',
+    String yVariable = 'y',
+    String? initialX,
+    String? initialY,
+  }) => _withSteps(
+    [equation, xVariable, yVariable, initialX, initialY],
+    (args, resultOut, stepsOut, errorOut) => _bindings.math_sdk_ode_solve_steps(
+      args[0],
+      args[1],
+      args[2],
+      args[3],
+      args[4],
+      resultOut,
+      stepsOut,
+      errorOut,
+    ),
+  );
+
+  (String result, String stepsJson) seriesConvergenceSteps({
+    required String term,
+    String variable = 'n',
+    int start = 1,
+  }) => _withSteps(
+    [term, variable, '$start'],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_series_convergence_steps(
+          args[0],
+          args[1],
+          args[2],
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
+  );
+
+  (String result, String stepsJson) solveParametricSteps({
+    required String equation,
+    required String variable,
+  }) => _withSteps(
+    [equation, variable],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_solve_parametric_steps(
           args[0],
           args[1],
           resultOut,
@@ -929,8 +1299,9 @@ final class MathSdk {
       Pointer<Pointer<Char>> stepsOut,
       Pointer<Pointer<Char>> errorOut,
     )
-    call,
-  ) {
+    call, {
+    bool isIntegral = false,
+  }) {
     final nativeArgs = <Pointer<Char>>[
       for (final argument in arguments) argument?.toNativeChar() ?? nullptr,
     ];
@@ -942,10 +1313,14 @@ final class MathSdk {
       final status = call(nativeArgs, resultOut, stepsOut, errorOut);
       if (status == MathSdkStatus.MATHSDK_STATUS_DOMAIN_ERROR &&
           stepsOut.value != nullptr) {
-        throw MathSdkDivergentIntegralException(
-          message: errorOut.value.readDartString(),
-          stepsJson: stepsOut.value.readDartString(),
-        );
+        final message = errorOut.value.readDartString();
+        final stepsJson = stepsOut.value.readDartString();
+        throw isIntegral
+            ? MathSdkDivergentIntegralException(
+                message: message,
+                stepsJson: stepsJson,
+              )
+            : MathSdkNoAnswerException(message: message, stepsJson: stepsJson);
       }
       _throwIfError(status, errorOut);
       return (
@@ -961,6 +1336,36 @@ final class MathSdk {
       }
       calloc.free(resultOut);
       calloc.free(stepsOut);
+      calloc.free(errorOut);
+    }
+  }
+
+  String _withResult(
+    List<String?> arguments,
+    MathSdkStatus Function(
+      List<Pointer<Char>> args,
+      Pointer<Pointer<Char>> resultOut,
+      Pointer<Pointer<Char>> errorOut,
+    )
+    call,
+  ) {
+    final nativeArgs = <Pointer<Char>>[
+      for (final argument in arguments) argument?.toNativeChar() ?? nullptr,
+    ];
+    final resultOut = calloc<Pointer<Char>>();
+    final errorOut = calloc<Pointer<Char>>();
+
+    try {
+      final status = call(nativeArgs, resultOut, errorOut);
+      _throwIfError(status, errorOut);
+      return resultOut.value.readDartString();
+    } finally {
+      _bindings.math_sdk_free_string(resultOut.value);
+      _bindings.math_sdk_free_string(errorOut.value);
+      for (final nativeArg in nativeArgs) {
+        if (nativeArg != nullptr) calloc.free(nativeArg);
+      }
+      calloc.free(resultOut);
       calloc.free(errorOut);
     }
   }
@@ -1067,6 +1472,23 @@ extension MathSdkAsync on MathSdk {
       upper: upper,
     ),
   );
+
+  Future<String> integralNumericAsync({
+    required String expression,
+    required String variable,
+    required String lowerBound,
+    required String upperBound,
+  }) => Isolate.run(
+    () => MathSdk.open().integralNumeric(
+      expression: expression,
+      variable: variable,
+      lowerBound: lowerBound,
+      upperBound: upperBound,
+    ),
+  );
+
+  Future<String> evaluateIntegralsAsync(String expression) =>
+      Isolate.run(() => MathSdk.open().evaluateIntegrals(expression));
 
   /// [MathSdk.integral] on a background isolate.
   Future<String> integralAsync({

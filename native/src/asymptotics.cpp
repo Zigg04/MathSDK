@@ -82,8 +82,23 @@ bool may_cancel(const Expr &value, double left)
     return !(left > 1e-10 * size);
 }
 
+// How many parts it has, up to `most`.
+std::size_t size_of(const Expr &value, std::size_t most)
+{
+    std::size_t size = 1;
+    for (const auto &arg : value->get_args()) {
+        size += size < most ? size_of(arg, most - size) : 0;
+    }
+    return size;
+}
+
 Expr settled(const Expr &value)
 {
+    // The coefficients of sqrt(1 + sqrt(1 + ...)) grow without end.
+    constexpr std::size_t most = 600;
+    if (size_of(value, most) >= most) {
+        throw Unsettled();
+    }
     const auto simple = in_school_form(substitute_real(SymEngine::expand(value), {}));
     if (eq(*simple, *SymEngine::zero) || !SymEngine::free_symbols(*simple).empty()) {
         return simple;
@@ -298,8 +313,17 @@ Expansion raise(const Expansion &base, const Expr &exponent)
     }
     const auto power = SymEngine::rcp_static_cast<const Number>(exponent);
     const auto &leading = leading_term(base);
-    if (!is_a<SymEngine::Integer>(*exponent) && sign_of(leading.coefficient) < 0) {
-        throw Unsettled();
+    auto front_coefficient = SymEngine::pow(leading.coefficient, exponent);
+    if (is_a<SymEngine::Rational>(*exponent) && sign_of(leading.coefficient) < 0) {
+        const auto &fraction = down_cast<const SymEngine::Rational &>(*exponent);
+        if (fraction.get_den()->as_integer_class() % 2 == 0) {
+            throw Unsettled();
+        }
+        // The real root: (-8)**(1/3) is -2.
+        front_coefficient = SymEngine::pow(SymEngine::neg(leading.coefficient), exponent);
+        if (fraction.get_num()->as_integer_class() % 2 != 0) {
+            front_coefficient = SymEngine::neg(front_coefficient);
+        }
     }
     std::vector<Expr> binomials{SymEngine::one};
     for (int k = 1; k < series_terms; ++k) {
@@ -308,7 +332,7 @@ Expansion raise(const Expansion &base, const Expr &exponent)
             SymEngine::integer(k)
         ));
     }
-    const Expansion front{{{SymEngine::pow(leading.coefficient, exponent), raised(leading.size, power), 0}}, {}};
+    const Expansion front{{{front_coefficient, raised(leading.size, power), 0}}, {}};
     return product(front, power_series(binomials, rest_over_leading(base)));
 }
 
@@ -390,8 +414,96 @@ Expansion function_near(const SymEngine::OneArgFunction &function, const Expr &p
 
 Expansion expansion_of(const Expr &expr, const Var &t);
 
+// An inverse function written with others that have an expansion where it is not
+// analytic, at the ends of its domain. `toward` is the limit of its argument.
+std::optional<Expr> at_the_end(const SymEngine::OneArgFunction &function, const Expr &toward)
+{
+    const Expr one = SymEngine::one;
+    const auto u = function.get_arg();
+    const auto half = SymEngine::rational(1, 2);
+    const bool at_one = eq(*toward, *one);
+    const bool at_minus_one = eq(*toward, *SymEngine::minus_one);
+    const auto twice = [](const Expr &value) { return SymEngine::mul(SymEngine::integer(2), value); };
+    const auto root_of_half = [&](const Expr &value) { return SymEngine::sqrt(SymEngine::mul(half, value)); };
+    if (is_a<SymEngine::ATanh>(function) && (at_one || at_minus_one)) {
+        return SymEngine::mul(
+            half, SymEngine::sub(SymEngine::log(SymEngine::add(one, u)), SymEngine::log(SymEngine::sub(one, u)))
+        );
+    }
+    if (is_a<SymEngine::ACos>(function) && at_one) {
+        return twice(SymEngine::asin(root_of_half(SymEngine::sub(one, u))));
+    }
+    if (is_a<SymEngine::ACos>(function) && at_minus_one) {
+        return SymEngine::sub(SymEngine::pi, twice(SymEngine::asin(root_of_half(SymEngine::add(one, u)))));
+    }
+    if (is_a<SymEngine::ASin>(function) && (at_one || at_minus_one)) {
+        return SymEngine::sub(SymEngine::mul(half, SymEngine::pi), SymEngine::acos(u));
+    }
+    if (is_a<SymEngine::ACosh>(function) && at_one) {
+        return twice(SymEngine::asinh(root_of_half(SymEngine::sub(u, one))));
+    }
+    return std::nullopt;
+}
+
+// asinh(u) or acosh(u) for a u that goes to infinity with that sign.
+Expr as_logarithm(const SymEngine::OneArgFunction &function, int sign)
+{
+    if (is_a<SymEngine::ACosh>(function) && sign < 0) {
+        throw Unsettled();
+    }
+    const auto u = function.get_arg();
+    const auto one = SymEngine::integer(is_a<SymEngine::ASinh>(function) ? 1 : -1);
+    const auto root = SymEngine::sqrt(SymEngine::add(SymEngine::pow(u, SymEngine::integer(2)), one));
+    const auto side = SymEngine::integer(sign);
+    return SymEngine::mul(side, SymEngine::log(SymEngine::add(SymEngine::mul(side, u), root)));
+}
+
+std::optional<Expr> of_reciprocal(const SymEngine::OneArgFunction &function)
+{
+    const auto v = SymEngine::div(SymEngine::one, function.get_arg());
+    switch (function.get_type_code()) {
+    case SymEngine::SYMENGINE_ASEC:
+        return SymEngine::acos(v);
+    case SymEngine::SYMENGINE_ACSC:
+        return SymEngine::asin(v);
+    case SymEngine::SYMENGINE_ASECH:
+        return SymEngine::acosh(v);
+    case SymEngine::SYMENGINE_ACSCH:
+        return SymEngine::asinh(v);
+    case SymEngine::SYMENGINE_ACOTH:
+        return SymEngine::atanh(v);
+    default:
+        return std::nullopt;
+    }
+}
+
+// floor(u) or ceiling(u), which is u and something between -1 and 1 when u goes
+// to infinity.
+Expansion rounded_to_whole(const SymEngine::OneArgFunction &function, const Expansion &argument, bool bounded)
+{
+    if (!bounded) {
+        return tidy(argument.terms, larger(argument.error, Size{}));
+    }
+    const auto point = vanishes(argument) ? Expr(SymEngine::zero) : leading_term(argument).coefficient;
+    const auto whole = function.create(point);
+    if (!is_a<SymEngine::Integer>(*whole)) {
+        throw Unsettled();
+    }
+    const auto rest = sum(argument, constant(SymEngine::neg(point)));
+    // floor(2.0) is 2.
+    if (!SymEngine::is_number_and_zero(*SymEngine::sub(whole, point)) || !largest(rest)) {
+        return constant(whole);
+    }
+    const auto sign = sign_of(leading_term(rest).coefficient);
+    const bool is_floor = is_a<SymEngine::Floor>(function);
+    return constant(SymEngine::add(whole, SymEngine::integer(is_floor ? std::min(sign, 0) : std::max(sign, 0))));
+}
+
 Expansion expansion_of_function(const SymEngine::OneArgFunction &function, const Var &t)
 {
+    if (const auto same = of_reciprocal(function)) {
+        return expansion_of(*same, t);
+    }
     const auto argument = expansion_of(function.get_arg(), t);
     if (is_a<SymEngine::Log>(function)) {
         return logarithm(argument);
@@ -400,8 +512,14 @@ Expansion expansion_of_function(const SymEngine::OneArgFunction &function, const
         const auto sign = sign_of(leading_term(argument).coefficient);
         return sign > 0 ? argument : product(argument, constant(SymEngine::minus_one));
     }
+    if (is_a<SymEngine::Sign>(function)) {
+        return constant(SymEngine::integer(sign_of(leading_term(argument).coefficient)));
+    }
     const bool vanishing = vanishes(argument);
     const bool bounded = vanishing || compare(leading_term(argument).size, {}) == 0;
+    if (is_a<SymEngine::Floor>(function) || is_a<SymEngine::Ceiling>(function)) {
+        return rounded_to_whole(function, argument, bounded);
+    }
     // As a fraction, their poles are zeros of the denominator.
     const auto fraction = [&](const Expr &numerator, const Expr &denominator) {
         return product(expansion_of(numerator, t), raise(expansion_of(denominator, t), SymEngine::minus_one));
@@ -423,9 +541,16 @@ Expansion expansion_of_function(const SymEngine::OneArgFunction &function, const
     const auto &leading = leading_term(argument);
     if (bounded) {
         const auto point = leading.coefficient;
+        if (const auto same = at_the_end(function, point)) {
+            return expansion_of(*same, t);
+        }
         return function_near(function, point, sum(argument, constant(SymEngine::neg(point))));
     }
     if (is_a<SymEngine::Sin>(function) || is_a<SymEngine::Cos>(function)) {
+        // sin(pi*floor(x)) is always 0.
+        if (!SymEngine::atoms<SymEngine::Floor, SymEngine::Ceiling>(*function.get_arg()).empty()) {
+            return {{}, Size{}};
+        }
         return {{{SymEngine::one, {}, 1}}, {}};
     }
     if (is_a<SymEngine::ATan>(function)) {
@@ -435,6 +560,13 @@ Expansion expansion_of_function(const SymEngine::OneArgFunction &function, const
             constant(SymEngine::div(half_turn, SymEngine::integer(2))),
             product(inverse, constant(SymEngine::minus_one))
         );
+    }
+    if (is_a<SymEngine::ACot>(function)) {
+        const auto quarter = SymEngine::div(SymEngine::pi, SymEngine::integer(2));
+        return expansion_of(SymEngine::sub(quarter, SymEngine::atan(function.get_arg())), t);
+    }
+    if (is_a<SymEngine::ASinh>(function) || is_a<SymEngine::ACosh>(function)) {
+        return expansion_of(as_logarithm(function, sign_of(leading.coefficient)), t);
     }
     if (is_hyperbolic(function)) {
         return expansion_of(in_exponentials(function), t);

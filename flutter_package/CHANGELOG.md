@@ -1,5 +1,258 @@
 # Changelog
 
+## 0.9.0
+
+- **New `eigenvaluesOf`, `eigenvaluesOfWithSteps` and `eigen`:** the eigenvalues of
+  a matrix with their multiplicity and eigenvectors, its characteristic polynomial
+  and whether it is diagonalizable. New rules: `characteristic_matrix`,
+  `characteristic_equation`, `use_eigenvalue` and `read_eigenvectors`.
+- **Gauss-Jordan row by row:** `solveSystemWithSteps` with three or more variables
+  or without a unique solution, and `matrixOpWithSteps` with an inverse from 3x3 on
+  or a determinant from 5x5 on. New rules: `swap_rows`, `scale_row`,
+  `add_row_multiple`, `join_identity`, `read_inverse`, `triangular_determinant`,
+  `inconsistent_row` and `singular_matrix`. `gauss_jordan` no longer appears.
+- **New `MathSystemMethod.gaussJordan` and `MathSystemMethod.cramer`.** An
+  exhaustive `switch` over `MathSystemMethod` needs a case for them.
+- **New `MathSdkNoAnswerException`,** with the steps that show why a system has no
+  solution or a matrix no inverse. `MathSdkDivergentIntegralException` is one of
+  them, and both are still a `MathSdkException`.
+- **New `MathAugmentedMatrix`, `MathRowOperation`, `MathDiagonal` and
+  `MathEigenspace`** in `MathStep.data`. An exhaustive `switch` over `MathStepData`
+  needs a case for them.
+- **New `studyFunction`, `studyFunctionWithSteps` and `study`:** what a function
+  does, as a `MathFunctionStudy`: domain, period, symmetry, zeros, discontinuities,
+  asymptotes, where it grows, maxima and minima, concavity and inflections. What
+  MathSDK cannot prove is null and named in `unknown`. There are 16 new rules, from
+  `function_domain` to `inflection_point`.
+- **New `solveDifferential`, `solveDifferentialWithSteps` and `solveOde`:** a
+  separable equation as it is written, `Derivative(y, x) = x*y`, solved for `y`,
+  also through a point. New rules: `isolate_derivative`, `write_as_product`,
+  `constant_solutions`, `remove_logarithms`, `use_initial_condition`,
+  `substitute_constant` and `solve_for_function`.
+- **New `convergenceOfSeries`, `convergenceOfSeriesWithSteps` and
+  `seriesConvergence`:** whether a series converges and with which test. New rules:
+  `geometric_series`, `split_series`, `sum_of_series`, `telescoping_series`,
+  `nth_term_test`, `p_series`, `root_test`, `ratio_test`, `limit_comparison_test`,
+  `integral_test`, `comparison_test` and `alternating_series_test`.
+- **New `solveTrigonometricIntervals`, `solveTrigonometricIntervalsWithSteps` and
+  `solveTrigonometricInequality`:** `sin(x) > 1/2` as its period and the intervals
+  of one turn.
+- **Inequalities with exponentials and logarithms:** `2^x > 8` and
+  `log(x - 1) < 2` in `solveInequalityIntervals`.
+- **New `MathPointData`, `MathSymmetryData`, `MathDiscontinuityData` and
+  `MathSeriesTest`** in `MathStep.data`. An exhaustive `switch` over `MathStepData`
+  needs a case for them.
+- **New `MathSeriesTest.alternates`,** whether the sign of the terms alternates in
+  `nth_term_test`.
+- **Fixed:** `3|x|` could close the app and is a parse error; `gamma(25/2)` and
+  the other half-integers from there on had a wrong value; `gamma(10**8)`,
+  `zeta(100000)` and others like them did not end; `1e-400` was read as `0`; and
+  some limits with a jump, such as `atan(1/x) + 2*x + 50` at `0`, had a value.
+- **Fixed:** inequalities with numbers over 1e308, or too close for a double, could
+  miss an interval, and `x^pi > 1` crashed.
+- **New `implicitDerivative` and `implicitDerivativeWithSteps`:** `dy/dx` where
+  an equation relates `x` and `y`, `-x/y` for `x^2 + y^2 = 1`, or the second
+  derivative with `order: 2`. The steps have five new rules:
+  `differentiate_both_sides`, `differentiated_sides`, `gather_derivative`,
+  `substitute_derivative` and `use_equation`.
+- **New `approximateIntegral`, `integralNumeric` and `integralNumericAsync`:** a
+  definite integral in decimals, also when it has no elementary antiderivative.
+  `exp(-x^2)` from `0` to `1` is `(value: '0.746824132812', digits: 12)`, where
+  `digits` counts the figures that are proven right.
+- **New `approximateIntegrals`, `evaluateIntegrals` and
+  `evaluateIntegralsAsync`:** the same for an expression with definite integrals,
+  such as `Integral(exp(-x^2), x, 0, 1) + 1`.
+- **Steps of limits as in class:** L'Hôpital's rule, the conjugate, the squeeze
+  theorem and the limit of each part, in place of a series. New rules:
+  `lhopital_rule`, `multiply_by_conjugate`, `difference_of_squares`,
+  `squeeze_bounds`, `squeeze_theorem`, `nonzero_over_zero`,
+  `limit_of_each_part`, `product_as_quotient` and `power_as_exponential`. A limit
+  from one side says it, `Limit(1/(x - 2), x, 2, 1)`, and one at infinity ends
+  in `limit_of_each_part` where it ended in `vanishing_terms`.
+- **New `MathLhopital`, `MathInfiniteQuotient`, `MathLimitParts`,
+  `MathHighestPower`, `MathSqueezeBounds` and `MathSqueezedLimit`** in
+  `MathStep.data` of those steps. An exhaustive `switch` over `MathStepData`
+  needs a case for them.
+- **Quotients of factorials:** `factorial(x)/factorial(x - 2)` is `x*(x - 1)`,
+  with the new rule `expand_factorial`.
+- **Fixed:** the derivative of `sqrt(x + abs(x))` had no value for negative `x`,
+  numbers over 1e308 or under 1e-307 gave false roots, and expressions with many
+  levels could take more than 15 seconds.
+- **Faster `sampleCurve`:** about 11 times on a mid-range phone, with the same
+  points.
+- **Faster `solveNumericRoots`:** about 13 times on a mid-range phone.
+- **Fixed:** `solveNumericRoots` returned poles and jumps as roots, such as
+  `-63*pi/2` for `tan(x) = x` from `-100` to `100`.
+- **More integrals with the root of a quadratic:** over a power of the
+  variable, as in `sqrt(x**2 - 4)/x**2`, and with parameters, as in
+  `sqrt(a**2 - x**2)`.
+- **Integrals with the root of a quotient:** `sqrt((1 - x)/x)`.
+- **Limits at the edge of the domain:** without a `direction`, `limit` uses the
+  side where the expression has values. `sqrt(x)` at `0` is `0`, and the steps
+  start with the new rule `one_sided_domain`, with `MathOneSidedLimit` in `data`
+  and `x >= 0` in `operand`. On a side without values, as for `sqrt(x)` at `-1`,
+  it throws `DOMAIN_ERROR`: `sqrt(x)/sqrt(x)` had a limit there.
+- **More limits:** `floor(x)`, `ceiling(x)` and `sign(x)` where they jump,
+  `1/x**(1/3)` at `0` from the left, `atanh(x)` at `1` and `lambertw(x)` at
+  `-exp(-1)`.
+- **Fixed:** `limit` threw `DOMAIN_ERROR` for `acosh(x)`, `asec(x)` and
+  `floor(x)/x` at `oo`, as if they had no limit. They are `oo`, `(1/2)*pi` and `1`.
+- **Fixed:** `acot` of a negative number had two values, `(3/4)*pi` for
+  `acot(-1)` and `-0.785398163397448` for `acot(-1.0)`. It goes from `0` to `pi`
+  everywhere, and `solveNumericRoots` finds the root of `acot(x) = 2`.
+- **New `MathIntegrationByParts`** in `MathStep.data`, with the parts `u` and
+  `dv` of an `integration_by_parts` step: `x` and `exp(x)` for `x*exp(x)`. An
+  exhaustive `switch` over `MathStepData` needs a case for it.
+- **Definite integrals of an absolute value:** `abs(x**2 - 4)` from `0` to `3`
+  is `23/3`. The steps have three new rules: `absolute_value_zeros`,
+  `split_absolute_value` and `add_pieces`.
+- **More trigonometric equations:** `sin(2*x) = cos(x)`, `sin(x)*cos(x) = 0`,
+  `sin(x) = cos(x)`, `sin(x) + cos(x) = 1`, `tan(x) = 2*sin(x)`,
+  `2*sin(x)*cos(x) = 1/2`, `sin(x)**3 = cos(x)` and
+  `sin(x) + cos(x) + sin(x)*cos(x) = 1`. The families of one result can have
+  different periods. The steps have new rules:
+  `multiple_angle_identity`, `common_factor`, `zero_product`,
+  `divide_by_cosine`, `isolate_sine_and_cosine`, `divide_by_amplitude`,
+  `angle_of_coefficients`, `angle_sum_identity`, `tangent_identity`,
+  `double_angle_identity`, `sum_and_product_identity`, `undo_substitution`,
+  `half_angle_identity` and `check_half_turn`.
+- **Trigonometric equations with roots, absolute values, exponents and
+  logarithms:** `sqrt(sin(x)) + cos(x) = 1`, `abs(sin(x)) = 1/2`,
+  `2**sin(x) = 1/2` and `log(sin(x)) = -1`, and also `csc(x) = 2`. The steps
+  have new rules: `root_domain`, `isolate_root`, `raise_both_sides`,
+  `remove_absolute_value`, `logarithm_both_sides`, `check_solutions`,
+  `numeric_search` and `reciprocal_identity`.
+- **Equations with roots and absolute values:** `solveRoots` solves
+  `sqrt(x + 7) = x - 5`, `x**(2/3) = 4` and `abs(x - 1) = 2*x`. It returns only
+  the real solutions, each one checked in the equation. When a whole interval
+  solves it, as in `abs(x) = x`, it throws `NOT_IMPLEMENTED`. The steps have
+  five more new rules: `eliminate_root`, `reject_solution`, `always_true`,
+  `decimals_to_fractions` and `write_as_decimal`.
+- **Polynomials of degree 5 or more:** `solveRoots` solves `x**5 - x = 0`,
+  `x**6 - 7*x**3 - 8 = 0` and `x**5 - 32 = 0`, with all their complex roots,
+  when rational roots and quadratic factors split them, and throws
+  `NOT_IMPLEMENTED` when they do not, as `x**5 - x - 1 = 0`. The steps show the
+  factoring.
+- **Inequalities with roots and absolute values:** `solveInequalityIntervals`
+  solves `abs(x - 1) < 3`, `sqrt(x) < 2` and `abs(x) >= x`. The intervals of
+  `MathSignTable` leave out where the inequality is not real, and may be
+  closed, as `[0, 4)` for `sqrt(x) < 2`. The steps have two new rules:
+  `domain_intervals` and `equality_intervals`.
+- **More equations with exponentials and logarithms:** `2**x = 3**x` and
+  `log(x)**2 = 1`.
+- **Equations that mix functions:** `solveRoots` solves `sqrt(x) + sin(x) = 1`,
+  `log(x) + x = 2` and `x**2 = 2**x`, as decimals when there is no exact form.
+  It returns all the real solutions or throws `NOT_IMPLEMENTED`. The steps have
+  a new rule: `search_interval`.
+- **Equations with letters:** `solveParametricRoots` and
+  `solveParametricRootsWithSteps` give each solution with what it needs of the
+  letters: `sqrt(x) = a` is `a**2` with `['a >= 0']`. `solveParametric` and
+  `solveParametricSteps` return the JSON. The steps have three new rules:
+  `sign_condition`, `special_case` and `parameter_conditions`.
+  - `sin(x) = a` gives `asin(a)` and `pi - asin(a)`, with the `period` `2*pi`
+    and `['a >= -1', 'a <= 1']`. `period` is `null` when a solution does not
+    repeat. New rules: `range_condition` and `equal_angles`.
+  - `x**3 - 3*x = a` is solved with the formula of degree 3. New rule:
+    `cubic_formula`.
+  - `x**4 - x = a` is solved with the one of degree 4. Its solutions have an
+    `m`, and `where` says what it is: `{'m': '...'}`. It is empty for any other
+    solution. New rules: `resolvent_cubic` and `repeated_solution`.
+  - `x*exp(x) = a` gives `lambertw(a)` and `lambertw(a, -1)`, the two branches
+    of Lambert's W, which `evaluateDigits` can evaluate. New rules:
+    `isolate_logarithm`, `lambert_form` and `lambert_w`.
+- **Nonlinear systems of two equations:** `solveNonlinearSystemPairs` and
+  `solveNonlinearSystemPairsWithSteps` give each real solution as a `Map`:
+  `x*y = 6; x + y = 5` is `{x: 2, y: 3}` and `{x: 3, y: 2}`. The list is empty
+  when there is none. Infinitely many solutions, such as those of a circle,
+  throw `NOT_IMPLEMENTED`, unless one variable is free, which maps to itself.
+  `solveNonlinearSystem` and `solveNonlinearSystemSteps` return the JSON. The
+  steps have a new rule: `pair_solutions`.
+- **Decimals in trigonometric solutions:** a `value` is a decimal, such as
+  `0.972029621539945`, when its exact form has cube roots of sums or does not
+  exist.
+- **Fewer trigonometric families:** the ones evenly spaced are joined, so
+  `cos(2*x) = cos(x)` is one family with the period `(2/3)*pi` and not three.
+- **Simpler results:** `exp(log(2))` is now `2`, and `log(sqrt(2)/2)` is
+  `(-1/2)*log(2)`.
+- **Fixed:** `1/sqrt(-x**2 + 5*x - 6)` and other integrands that are only real
+  on a short interval were `NOT_IMPLEMENTED`.
+- **Fixed:** a power such as `9**(9**9)` did not end. One of more than 100000
+  digits throws `NOT_IMPLEMENTED`, also when it appears on the way, as in the
+  `limit` of `x**(9**9)` at `2`, and so does `(x + 1)**100000 = 1`.
+- **Fixed:** an expression with thousands of nested functions or of terms closed
+  the program. More than 100 levels, or 1000 operations in a row, throws
+  `NOT_IMPLEMENTED`.
+- **Fixed:** `sqrt(8)*sin(x) = 2*sqrt(2)` had no solutions.
+- **Fixed:** `solveInequalityIntervals` gave negative numbers as solutions of
+  `sqrt(x)**2 < 4`.
+- **Fixed:** the steps of an equation with the same term on both sides, such as
+  `x**2 + x = x**2 + 3`, were only one, `solve`.
+- **Fixed:** `solveRoots` returned solutions that do not exist when something
+  cancels: `x*(2**x - 1)/x = 0`, `sqrt(x)**2 = -4`,
+  `x + tan(x) - tan(x) = pi/2`. The same for `solveNumeric`, with
+  `x + log(x) - log(x) = -1`, `solveTrigonometric`, with
+  `sin(x) + log(sin(x)) - log(sin(x)) = -1/2`, and `solveLinearSystem`, with
+  `x**2/x + y = 2; x - y = -2`, which throws `DOMAIN_ERROR`. When a function that
+  is not known cancels, as in `x + f(x) - f(x) = 1`, it is `NOT_IMPLEMENTED`.
+- **Fixed:** `2x**2/x = 0` had the solution `0`. A number next to a variable is
+  now read as `2*x` is, also in the domain.
+- **Fixed:** `solveRoots` returned solutions that zero a denominator when the
+  equation has letters. `(x**3 - a*x**2)/x = 0` is `a`, and
+  `x**2 - (a + 1)*x + a = 0` is now `1` and `a`, without roots. It throws
+  `NOT_IMPLEMENTED` when a solution needs more of the letters than a denominator
+  that is not 0; `solveParametricRoots` gives the conditions. When it only needs
+  that, or a coefficient that is not 0, the steps end with `parameter_conditions`:
+  `x = 3 if a != 3` for `(x - 3)/(x - a) = 0`, and `x = b/a if a != 0` for
+  `a*x = b`.
+- **Fixed:** `(1 - sqrt(3))**(1/3)` was taken as complex. It is the real root,
+  as that of `-8` already was.
+- **Fixed:** `derivative` of `abs(x)` is `abs(x)/x` and not
+  `Derivative(abs(x), x)`. New rule: `absolute_value_rule`. That of `floor(x)`
+  or `factorial(x)` is `NOT_IMPLEMENTED`.
+- **Fixed:** `limit` and `series` closed the program with `1/factorial(n)`,
+  `f(x)` or `gamma(2*a)*x`. They are `NOT_IMPLEMENTED`.
+- **Fixed:** wrong solutions with decimals. `x**2 - 0.2*x + 0.01 = 0` had two
+  roots next to `0.1`, `x**3 = 0.008` had none that was right, and the same
+  happened in inequalities and in trigonometric equations. They are solved as
+  fractions, so the steps start with `decimals_to_fractions` and end with
+  `write_as_decimal`, except in a linear equation. `2**x = 0.5` is now `-1.0`.
+- **Fixed:** decimals are added, multiplied and divided without error in every
+  operation: `0.1 + 0.2 - 0.3` is `0` and not `5.55e-17`, `100.1 - 100` is `0.1`
+  and `floor((0.1 + 0.7)*10)` is `8`. `1/(x - 3)` at `3.0` throws
+  `DIVISION_BY_ZERO`, as at `3`.
+- **Fixed:** a number with a zero in front was read in base 8: `010 + 1` was `9`
+  and is `11`.
+- **Fixed:** `(-8.0)**(1/3)` is `-2.0`, as with `-8`, and not a complex number.
+  `x**0.2` is the same as `x**(1/5)` below 0, also in graphs, and `sqrt(-4.0)` is
+  `2.0*I`.
+- **Fixed:** on Windows and on 32-bit Android, inequalities with large numbers
+  gave wrong intervals: `x**2 > 10**20` had none.
+- **Fixed:** `sqrt(18)*x < 3*sqrt(2)*x` has no solution, and it was `x > 0`.
+- **Fixed:** `series` lost terms when the expression divides by the variable, as
+  in `cos(x)/x**2` and `1/sin(x)`. It throws `NOT_IMPLEMENTED` when the expansion
+  cannot be confirmed, as for `sin(1/x)`, `gamma(x)` and `erf(x)/x`.
+- **Fixed:** `seriesWithSteps` did not end with nested roots, such as
+  `sqrt(sqrt(x + 5) + sqrt(x))` around `1` to order 5.
+- **Fixed:** `solveNumericRoots` missed roots at the edge of the domain or next
+  to a pole, as those of `sqrt(3*x - 1) = 0` and `1/(3*x - 1) = 5000`.
+- **Fixed:** `solveNumericRoots` and `solveTrigonometricFamilies` returned no
+  solutions for `lambertw(x) = 1`, which is `e`, and for functions they cannot
+  calculate, such as `zeta(x) = 2`, which throw `NOT_IMPLEMENTED`.
+  `sampleCurve` draws `lambertw` too.
+- **Fixed:** a whole number of more than 308 digits next to a decimal closed the
+  program, as `0.5*x` at `7**502`.
+- **Fixed:** `substitute` gave `zoo*E` for `E*(1/x)` at `0`, which throws
+  `DIVISION_BY_ZERO`, and `-I` for `sqrt(1/x)` at `-1`, which is `I`.
+- **Fixed:** `equivalent` threw `INTERNAL_ERROR` with an exponential in a
+  denominator. It is `NOT_IMPLEMENTED`.
+- **Singular matrices:** `inverse` throws `DOMAIN_ERROR` instead of
+  `NOT_IMPLEMENTED`.
+- **Steps that move a negative term:** `x - y = 1` now has `add_both_sides` with
+  `y`, and not `subtract_both_sides` with `-y`.
+- **Linear systems with letters:** the steps end with `parameter_conditions`,
+  which says when the solution holds. It and the `inverse` with letters are
+  written as one fraction, such as `d/(a*d - b*c)`.
+
 ## 0.8.0
 
 - **New `polynomialDivision` and `polynomialDivisionWithSteps`** (raw calls

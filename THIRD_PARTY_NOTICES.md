@@ -2,7 +2,7 @@
 
 MathSDK statically links the following dependencies. Their public symbols are
 hidden (`CXX_VISIBILITY_PRESET hidden`, `--exclude-libs,ALL` on ELF targets),
-so no SymEngine or Boost API crosses the MathSDK ABI boundary — but the
+so no SymEngine, Boost or mimalloc API crosses the MathSDK ABI boundary — but the
 compiled binary still contains their object code, so their license notices
 are reproduced here.
 
@@ -26,3 +26,9 @@ attribution for object code distributed in compiled form; it is reproduced
 here for completeness.
 
 Full text: https://www.boost.org/LICENSE_1_0.txt
+
+## mimalloc `v3.7.3` (Android only)
+
+MIT License. Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen.
+
+Full text: https://github.com/microsoft/mimalloc/blob/v3.7.3/LICENSE

@@ -54,6 +54,52 @@ void main() {
       );
     });
 
+    test('approximateIntegral tells how many digits are right', () {
+      MathApproximation approximate(String f, String a, String b) =>
+          sdk.approximateIntegral(
+            expression: f,
+            variable: 'x',
+            lowerBound: a,
+            upperBound: b,
+          );
+
+      expect(approximate('exp(-x^2)', '0', '1'), (
+        value: '0.746824132812',
+        digits: 12,
+      ));
+      expect(
+        () => approximate('exp(x^2)/x', '0', '1'),
+        throwsA(
+          isA<MathSdkException>().having(
+            (e) => e.status,
+            'status',
+            MathSdkStatus.MATHSDK_STATUS_DOMAIN_ERROR,
+          ),
+        ),
+      );
+    });
+
+    test('approximateIntegrals adds the errors of every integral', () {
+      const area = 'Integral(exp(-x^2), x, 0, 1)';
+      final sum = sdk.approximateIntegrals('$area + Integral(x, x, 0, 1)');
+      expect(double.parse(sum.value), closeTo(1.246824132812427, 1e-11));
+      expect(sum.digits, greaterThanOrEqualTo(11));
+      for (final (expression, status) in [
+        ('a*$area', MathSdkStatus.MATHSDK_STATUS_NOT_IMPLEMENTED),
+        (
+          '$area + Integral(1/x, x, -1, 1)',
+          MathSdkStatus.MATHSDK_STATUS_DOMAIN_ERROR,
+        ),
+      ]) {
+        expect(
+          () => sdk.approximateIntegrals(expression),
+          throwsA(
+            isA<MathSdkException>().having((e) => e.status, 'status', status),
+          ),
+        );
+      }
+    });
+
     test('sampleCurve breaks the curve where it does not exist', () {
       List<List<({double x, double y})>> sample(String f, String a, String b) =>
           sdk.sampleCurve(expression: f, variable: 'x', lower: a, upper: b);
@@ -114,6 +160,88 @@ void main() {
         sdk.solveTrigonometricFamilies(equation: 'sin(x) = 0', variable: 'x'),
         [(value: '0', period: 'pi')],
       );
+    });
+
+    test('solveParametricRoots returns each value with its conditions', () {
+      final roots = sdk.solveParametricRoots(
+        equation: 'a*x = b',
+        variable: 'x',
+      );
+      expect(roots.map((root) => root.value), ['b/a', 'x']);
+      expect(roots.map((root) => root.conditions), [
+        ['a != 0'],
+        ['a = 0', 'b = 0'],
+      ]);
+      expect(
+        sdk.solveParametricRoots(
+          equation: 'sqrt(x) = -a^2 - 1',
+          variable: 'x',
+        ),
+        isEmpty,
+      );
+    });
+
+    test('solveParametricRoots gives the period of a periodic solution', () {
+      final roots = sdk.solveParametricRoots(
+        equation: 'sin(x) = a*cos(x)',
+        variable: 'x',
+      );
+      expect(roots.single.value, 'atan(a)');
+      expect(roots.single.period, 'pi');
+      expect(roots.single.conditions, isEmpty);
+      expect(
+        sdk
+            .solveParametricRoots(equation: 'x*exp(x) = a', variable: 'x')
+            .map((root) => (root.value, root.period)),
+        [('lambertw(a)', null), ('lambertw(a, -1)', null)],
+      );
+    });
+
+    test('solveParametricRoots names a part of the solutions of degree 4', () {
+      final roots = sdk.solveParametricRoots(
+        equation: 'x^4 - x = a^2',
+        variable: 'x',
+      );
+      expect(roots.map((root) => root.value), [
+        '(1/2)*sqrt(m) + (1/2)*sqrt(-m + 2*m**(-1/2))',
+        '(1/2)*sqrt(m) + (-1/2)*sqrt(-m + 2*m**(-1/2))',
+      ]);
+      expect(roots.first.where, {
+        'm':
+            '-(-1/2 + sqrt((64/27)*a**6 + 1/4))**(1/3) + '
+            '(1/2 + sqrt((64/27)*a**6 + 1/4))**(1/3)',
+      });
+      expect(
+        sdk
+            .solveParametricRoots(equation: 'sqrt(x) = a', variable: 'x')
+            .single
+            .where,
+        isEmpty,
+      );
+    });
+
+    test('solveParametricRootsWithSteps ends in the conditions', () {
+      final (roots, steps) = sdk.solveParametricRootsWithSteps(
+        equation: 'sqrt(x) = a',
+        variable: 'x',
+      );
+      expect(roots.single.value, 'a**2');
+      expect(roots.single.conditions, ['a >= 0']);
+      expect(steps.map((step) => step.rule), [
+        'root_domain',
+        'sign_condition',
+        'raise_both_sides',
+        'parameter_conditions',
+      ]);
+      expect(steps.last.after, 'x = a**2 if a >= 0');
+    });
+
+    test('solveRoots finds every root of an equation that mixes functions', () {
+      expect(sdk.solveRoots(equation: 'x^2 = 2^x', variable: 'x'), [
+        '-0.766664695962123',
+        '2',
+        '4',
+      ]);
     });
 
     test('solveInequalityIntervalsWithSteps ends in the intervals', () {
@@ -280,6 +408,86 @@ void main() {
       );
     });
 
+    test('integration by parts says what u and dv are', () {
+      for (final (integrand, u, dv) in [
+        ('x*exp(x)', 'x', 'exp(x)'),
+        ('x*log(x)', 'log(x)', 'x'),
+        ('log(x)', 'log(x)', '1'),
+      ]) {
+        final (_, steps) = sdk.integralWithSteps(
+          expression: integrand,
+          variable: 'x',
+        );
+        expect(
+          dataOf(steps, 'integration_by_parts'),
+          isA<MathIntegrationByParts>()
+              .having((data) => data.u, 'u', u)
+              .having((data) => data.dv, 'dv', dv),
+        );
+      }
+    });
+
+    test('limit steps carry what each rule used', () {
+      List<MathStep> stepsOf(String expression, String target, [int side = 0]) {
+        final (_, steps) = sdk.limitWithSteps(
+          expression: expression,
+          variable: 'x',
+          target: target,
+          direction: side,
+        );
+        return steps;
+      }
+
+      expect(
+        dataOf(stepsOf('log(x)/x', 'oo'), 'lhopital_rule'),
+        isA<MathLhopital>()
+            .having((data) => data.numerator, 'numerator', 'log(x)')
+            .having((data) => data.denominator, 'denominator', 'x')
+            .having((data) => data.numeratorDerivative, 'top', 'x**(-1)')
+            .having((data) => data.denominatorDerivative, 'bottom', '1'),
+      );
+      for (final (side, sign) in [
+        (1, MathSign.positive),
+        (-1, MathSign.negative),
+      ]) {
+        expect(
+          dataOf(stepsOf('1/(x - 2)', '2', side), 'nonzero_over_zero'),
+          isA<MathInfiniteQuotient>()
+              .having((data) => data.numerator, 'numerator', '1')
+              .having((data) => data.denominator, 'denominator', 'x - 2')
+              .having((data) => data.sign, 'sign', sign),
+        );
+      }
+      final quotient = stepsOf('(3*x**2 + 1)/(x**2 - 5)', 'oo');
+      expect(
+        dataOf(quotient, 'divide_by_highest_power'),
+        isA<MathHighestPower>().having((data) => data.power, 'power', 'x**2'),
+      );
+      expect(
+        dataOf(quotient, 'limit_of_each_part'),
+        isA<MathLimitParts>().having((data) => data.parts, 'parts', [
+          (expression: '3 + x**(-2)', value: '3'),
+          (expression: '1 - 5*x**(-2)', value: '1'),
+        ]),
+      );
+      final squeezed = stepsOf('x*sin(1/x)', '0');
+      expect(
+        dataOf(squeezed, 'squeeze_bounds'),
+        isA<MathSqueezeBounds>()
+            .having((data) => data.bounded, 'bounded', 'sin(x**(-1))')
+            .having((data) => data.bound, 'bound', '1')
+            .having((data) => data.lower, 'lower', '-abs(x)')
+            .having((data) => data.upper, 'upper', 'abs(x)'),
+      );
+      expect(
+        dataOf(squeezed, 'squeeze_theorem'),
+        isA<MathSqueezedLimit>()
+            .having((data) => data.lower, 'lower', '-abs(x)')
+            .having((data) => data.upper, 'upper', 'abs(x)')
+            .having((data) => data.value, 'value', '0'),
+      );
+    });
+
     test('arithmetic steps say where they act in the whole expression', () {
       final (_, steps) = sdk.evaluateWithSteps('(2+3)*(2+3)');
       expect(
@@ -429,6 +637,60 @@ void main() {
       ).firstWhere((step) => step.rule == 'substitute_expression');
       expect(substituted.operand, 'y = -2*x + 5');
       expect(substituted.after, 'x - (-2*x + 5) = 1');
+    });
+
+    test('solveNonlinearSystemPairs lists every pair', () {
+      expect(
+        sdk.solveNonlinearSystemPairs(
+          equations: 'x*y = 6; x + y = 5',
+          variables: 'x,y',
+        ),
+        [
+          {'x': '2', 'y': '3'},
+          {'x': '3', 'y': '2'},
+        ],
+      );
+      expect(
+        sdk.solveNonlinearSystemPairs(
+          equations: 'x^2 + y^2 = 1; x + y = 2',
+          variables: 'x,y',
+        ),
+        isEmpty,
+      );
+      expect(
+        () => sdk.solveNonlinearSystemPairs(
+          equations: 'x^2 + y^2 = 4; 2*x^2 + 2*y^2 = 8',
+          variables: 'x,y',
+        ),
+        throwsA(
+          isA<MathSdkException>().having(
+            (e) => e.status,
+            'status',
+            MathSdkStatus.MATHSDK_STATUS_NOT_IMPLEMENTED,
+          ),
+        ),
+      );
+    });
+
+    test('a nonlinear system ends its steps by pairing the values', () {
+      final (pairs, steps) = sdk.solveNonlinearSystemPairsWithSteps(
+        equations: 'x^2 + y^2 = 5; x - y = 1',
+        variables: 'x,y',
+      );
+      expect(pairs, [
+        {'x': '-1', 'y': '-2'},
+        {'x': '2', 'y': '1'},
+      ]);
+      expect(
+        steps
+            .firstWhere((step) => step.rule == 'substitute_expression')
+            .operand,
+        'x = y + 1',
+      );
+      expect(
+        steps.firstWhere((step) => step.rule == 'pair_solutions').after,
+        'x = -1, y = -2, x = 2, y = 1',
+      );
     });
 
     test('steps that already show the whole line have no context', () {
@@ -628,6 +890,320 @@ void main() {
         ]),
       );
       expect(steps.last.after, result);
+    });
+
+    test('implicitDerivative differentiates both sides and solves', () {
+      final (result, steps) = sdk.implicitDerivativeWithSteps(
+        equation: 'x^2 + y^2 = 1',
+      );
+      expect(result, '-x/y');
+      expect(sdk.implicitDerivative(equation: 'x^2 + y^2 = 1'), result);
+      expect(
+        rules(steps),
+        containsAllInOrder([
+          'differentiate_both_sides',
+          'sum_rule',
+          'differentiated_sides',
+          'gather_derivative',
+          'divide_both_sides',
+        ]),
+      );
+      expect(steps.last.after, 'Derivative(y, x) = -x/y');
+      expect(
+        sdk.implicitDerivative(
+          equation: 'x^2 + y^2 = 1',
+          variable: 'y',
+          dependent: 'x',
+          order: 2,
+        ),
+        '-1/x**3',
+      );
+      expect(
+        () => sdk.implicitDerivative(equation: 'x^2 + y^2 = -1'),
+        throwsA(isA<MathSdkException>()),
+      );
+    });
+
+    test('solveTrigonometricIntervals gives one turn', () {
+      final (solution, steps) = sdk.solveTrigonometricIntervalsWithSteps(
+        inequality: 'sin(x) >= 1/2',
+        variable: 'x',
+      );
+      expect(solution.period, '2*pi');
+      expect(solution.intervals, [
+        (
+          lower: '(1/6)*pi',
+          upper: '(5/6)*pi',
+          lowerClosed: true,
+          upperClosed: true,
+        ),
+      ]);
+      expect(steps, isNotEmpty);
+      expect(
+        sdk
+            .solveTrigonometricIntervals(
+              inequality: 'sin(x) > 2',
+              variable: 'x',
+            )
+            .intervals,
+        isEmpty,
+      );
+    });
+
+    test('studyFunction gives each part of the study', () {
+      final (study, steps) = sdk.studyFunctionWithSteps(
+        expression: 'x^3 - 3*x',
+      );
+      expect(study.domain.single.lower, '-oo');
+      expect(study.period, isNull);
+      expect(study.symmetry, MathSymmetry.odd);
+      expect(study.zeros, ['-sqrt(3)', '0', 'sqrt(3)']);
+      expect(study.maxima, [(x: '-1', y: '2')]);
+      expect(study.minima, [(x: '1', y: '-2')]);
+      expect(study.decreasing, [
+        (lower: '-1', upper: '1', lowerClosed: false, upperClosed: false),
+      ]);
+      expect(study.inflections, [(x: '0', y: '0')]);
+      expect(study.unknown, isEmpty);
+      expect(
+        dataOf(steps, 'function_symmetry'),
+        isA<MathSymmetryData>().having(
+          (data) => data.symmetry,
+          'symmetry',
+          MathSymmetry.odd,
+        ),
+      );
+      expect(
+        dataOf(steps, 'local_maximum'),
+        isA<MathPointData>().having((data) => data.point, 'point', (
+          x: '-1',
+          y: '2',
+        )),
+      );
+      expect(
+        dataOf(steps, 'monotonicity'),
+        isA<MathSignTable>().having(
+          (data) => [for (final row in data.intervals) row.sign],
+          'signs',
+          [MathSign.positive, MathSign.negative, MathSign.positive],
+        ),
+      );
+    });
+
+    test('studyFunction says how a function breaks and what is not known', () {
+      final hole = sdk.studyFunction(expression: '(x^2 - 9)/(x - 3)');
+      expect(hole.discontinuities, [
+        (x: '3', kind: MathDiscontinuityKind.removable, left: '6', right: '6'),
+      ]);
+      expect(hole.asymptotes, [
+        (line: 'x + 3', toward: 'oo'),
+        (line: 'x + 3', toward: '-oo'),
+      ]);
+      final partial = sdk.studyFunction(expression: 'sin(x) + 1/(x - 1)');
+      expect(partial.zeros, isNull);
+      expect(partial.increasing, isNull);
+      expect(partial.verticalAsymptotes, ['1']);
+      expect(partial.unknown, contains('monotonicity'));
+      expect(
+        () => sdk.studyFunctionWithSteps(expression: 'sqrt(-1 - x^2)'),
+        throwsA(
+          isA<MathSdkException>().having(
+            (e) => e.status,
+            'status',
+            MathSdkStatus.MATHSDK_STATUS_DOMAIN_ERROR,
+          ),
+        ),
+      );
+    });
+
+    test('eigenvaluesOf gives each value with its vectors', () {
+      final (found, steps) = sdk.eigenvaluesOfWithSteps('2;2;2,1,1,2');
+      expect(found.polynomial, 't**2 - 4*t + 3');
+      expect(found.variable, 't');
+      expect(found.isDiagonalizable, isTrue);
+      expect([for (final each in found.values) each.value], ['1', '3']);
+      expect(found.values.first.multiplicity, 1);
+      expect(found.values.first.vectors, [
+        ['1', '-1'],
+      ]);
+      expect(steps.first.rule, 'characteristic_matrix');
+      expect(
+        steps.last.data,
+        isA<MathEigenspace>().having((e) => e.eigenvalue, 'eigenvalue', '3'),
+      );
+      expect(sdk.eigenvaluesOf('2;2;1,1,0,1').isDiagonalizable, isFalse);
+      expect(
+        () => sdk.eigenvaluesOf('2;2;a,1,1,2'),
+        throwsA(
+          isA<MathSdkException>().having(
+            (e) => e.status,
+            'status',
+            MathSdkStatus.MATHSDK_STATUS_NOT_IMPLEMENTED,
+          ),
+        ),
+      );
+    });
+
+    test('a 3x3 system is reduced row by row', () {
+      const equations = 'x+y+2*z=9; 2*x+4*y-3*z=1; 3*x+6*y-5*z=0';
+      final (solution, steps) = sdk.solveSystemWithSteps(
+        equations: equations,
+        variables: 'x,y,z',
+      );
+      expect(solution, {'x': '1', 'y': '2', 'z': '3'});
+      expect(
+        steps.first.data,
+        isA<MathAugmentedMatrix>().having((e) => e.columns, 'columns', 3),
+      );
+      expect(
+        steps[1].data,
+        isA<MathRowOperation>()
+            .having((e) => e.row, 'row', 2)
+            .having((e) => e.withRow, 'withRow', 1)
+            .having((e) => e.factor, 'factor', '-2')
+            .having((e) => e.columns, 'columns', 3),
+      );
+      final (_, cramer) = sdk.solveSystemWithSteps(
+        equations: equations,
+        variables: 'x,y,z',
+        method: MathSystemMethod.cramer,
+      );
+      expect(cramer.last.rule, 'cramer_rule');
+      final (_, rows) = sdk.solveSystemWithSteps(
+        equations: 'x + y = 3; x - y = 1',
+        variables: 'x,y',
+        method: MathSystemMethod.gaussJordan,
+      );
+      expect(rows.first.rule, 'augmented_matrix');
+    });
+
+    test('a large determinant ends in its diagonal', () {
+      final (value, steps) = sdk.matrixOpWithSteps(
+        operation: 'determinant',
+        matrixA: '5;5;2,0,0,0,0,0,3,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,5',
+      );
+      expect(value, '30');
+      expect(
+        steps.single.data,
+        isA<MathDiagonal>().having((e) => e.entries, 'entries', [
+          '2', '3', '1', '1', '5', //
+        ]),
+      );
+    });
+
+    test('what has no answer throws the steps that show it', () {
+      expect(
+        () => sdk.solveSystemWithSteps(
+          equations: 'x + y = 1; x + y = 2',
+          variables: 'x,y',
+        ),
+        throwsA(
+          isA<MathSdkNoAnswerException>()
+              .having((e) => e.steps.last.rule, 'rule', 'inconsistent_row')
+              .having((e) => e.steps.last.after, 'after', '0 = 1')
+              .having(
+                (e) => e,
+                'not an integral',
+                isNot(isA<MathSdkDivergentIntegralException>()),
+              ),
+        ),
+      );
+      expect(
+        () => sdk.matrixOpWithSteps(
+          operation: 'inverse',
+          matrixA: '2;2;1,2,2,4',
+        ),
+        throwsA(
+          isA<MathSdkNoAnswerException>().having(
+            (e) => e.steps.last.rule,
+            'rule',
+            'singular_matrix',
+          ),
+        ),
+      );
+    });
+
+    test('solveDifferential separates the variables', () {
+      final general = sdk.solveDifferential(equation: 'Derivative(y, x) = x*y');
+      expect(general.implicit, 'log(abs(y)) = (1/2)*x**2 + C');
+      expect(general.constant, 'C');
+      expect(general.solutions.single.value, 'C*exp((1/2)*x**2)');
+      expect(general.constantSolutions, ['0']);
+
+      final (one, steps) = sdk.solveDifferentialWithSteps(
+        equation: 'Derivative(y, x) = x*y',
+        initialX: '0',
+        initialY: '3',
+      );
+      expect(one.constant, isNull);
+      expect(one.solutions.single.value, '3*exp((1/2)*x**2)');
+      expect(
+        dataOf(steps, 'use_initial_condition'),
+        isA<MathPointData>().having((data) => data.point, 'point', (
+          x: '0',
+          y: '3',
+        )),
+      );
+
+      final unknown = sdk.solveDifferential(
+        equation: 'Derivative(y, x) = cos(y)^2',
+      );
+      expect(unknown.constantSolutions, isNull);
+      expect(unknown.solutions.single.period, 'pi');
+    });
+
+    test('nth_term_test says whether the sign alternates', () {
+      for (final (term, alternates) in [
+        ('(-1)^n*n/(n + 1)', true),
+        ('n/(n + 1)', false),
+      ]) {
+        final (_, steps) = sdk.convergenceOfSeriesWithSteps(
+          term: term,
+          start: 1,
+        );
+        expect(
+          dataOf(steps, 'nth_term_test'),
+          isA<MathSeriesTest>().having(
+            (data) => data.alternates,
+            'alternates',
+            alternates,
+          ),
+        );
+      }
+    });
+
+    test('convergenceOfSeries names the test that decides', () {
+      final (geometric, steps) = sdk.convergenceOfSeriesWithSteps(
+        term: '(1/2)^n',
+        start: 0,
+      );
+      expect(geometric, (
+        convergence: MathConvergence.absolute,
+        test: 'geometric_series',
+        sum: '2',
+      ));
+      expect(
+        dataOf(steps, 'geometric_series'),
+        isA<MathSeriesTest>()
+            .having((data) => data.converges, 'converges', isTrue)
+            .having((data) => data.values, 'values', {
+              'ratio': '1/2',
+              'first': '1',
+              'sum': '2',
+            }),
+      );
+      expect(
+        sdk.convergenceOfSeries(term: '(-1)^n/n').convergence,
+        MathConvergence.conditional,
+      );
+      expect(
+        sdk.convergenceOfSeries(term: '1/n'),
+        (
+          convergence: MathConvergence.divergent,
+          test: 'p_series',
+          sum: null,
+        ),
+      );
     });
 
     test('solve shows the quadratic formula and parses the roots', () {

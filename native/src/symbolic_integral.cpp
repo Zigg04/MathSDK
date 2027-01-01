@@ -55,6 +55,13 @@ RCP<const Basic> noted(
     return result;
 }
 
+void note_by_parts(StepTrace *trace, const RCP<const Basic> &u, const RCP<const Basic> &dv)
+{
+    if (trace != nullptr) {
+        trace->set_data(trace->size() - 1, {{"u", str(u)}, {"dv", str(dv)}});
+    }
+}
+
 RCP<const Basic> integrate(
     const RCP<const Basic> &expr,
     const RCP<const Symbol> &x,
@@ -403,6 +410,31 @@ RCP<const Basic> without_inverse_pairs(const RCP<const Basic> &expr)
     return inside;
 }
 
+void collect_simpler_sums(const RCP<const Basic> &expr, const RCP<const Symbol> &x, SymEngine::map_basic_basic &found)
+{
+    if (SymEngine::is_a<SymEngine::Add>(*expr) && depends_on(expr, x)) {
+        RCP<const Basic> numerator;
+        RCP<const Basic> denominator;
+        SymEngine::as_numer_denom(expr, SymEngine::outArg(numerator), SymEngine::outArg(denominator));
+        const auto top = SymEngine::expand(numerator);
+        if (!depends_on(top, x)) {
+            found[expr] = SymEngine::div(top, denominator);
+            return;
+        }
+    }
+    for (const auto &arg : expr->get_args()) {
+        collect_simpler_sums(arg, x, found);
+    }
+}
+
+// 1/x for 1 + (1 - x)/x
+RCP<const Basic> with_simpler_sums(const RCP<const Basic> &expr, const RCP<const Symbol> &x)
+{
+    SymEngine::map_basic_basic found;
+    collect_simpler_sums(expr, x, found);
+    return SymEngine::subs(expr, found);
+}
+
 // The integral of factor*outer(inner)*inner' from the one of outer(u), whose
 // steps are only written when it takes more than one.
 RCP<const Basic> integrate_in_new_variable(
@@ -431,7 +463,7 @@ RCP<const Basic> integrate_in_new_variable(
         trace->append(steps);
         parts.push_back(trace->size() - 1);
     }
-    const auto in_x = without_inverse_pairs(SymEngine::subs(antiderivative, {{u, inner}}));
+    const auto in_x = without_inverse_pairs(with_simpler_sums(SymEngine::subs(antiderivative, {{u, inner}}), x));
     auto result = distributed(factor, without_positive_abs(in_x, x));
     if (SymEngine::is_a<SymEngine::Add>(*result)) {
         result = SymEngine::sub(result, SymEngine::down_cast<const SymEngine::Add &>(*result).get_coef());
@@ -484,13 +516,18 @@ RCP<const Basic> integrate_one_arg_function(
     } else {
         return SymEngine::RCP<const Basic>();
     }
-    return noted(
+    const bool is_direct = SymEngine::eq(*arg, *x);
+    const auto result = noted(
         trace,
-        SymEngine::eq(*arg, *x) ? rule : "linear_substitution",
+        is_direct ? rule : "linear_substitution",
         expr,
         x,
         linear_substitution(arg, x, table)
     );
+    if (is_direct && SymEngine::is_a<SymEngine::Log>(*expr)) {
+        note_by_parts(trace, expr, SymEngine::one);
+    }
+    return result;
 }
 
 RCP<const Basic> power_reduction(const RCP<const Basic> &base, const RCP<const Symbol> &x)
@@ -614,7 +651,13 @@ RCP<const Basic> simplest_ratio(const RCP<const Basic> &ratio, const RCP<const S
 RCP<const Basic> substitution(const RCP<const Basic> &expr, const RCP<const Symbol> &x, StepTrace *trace, int depth)
 {
     const auto u = new_variable(expr);
-    for (const auto &factor : expr->get_args()) {
+    const auto factors = expr->get_args();
+    for (const auto &factor : factors) {
+        // Dividing by exp(x**2 - 2*x) does not cancel it.
+        RCP<const Basic> rest = SymEngine::one;
+        for (const auto &other : factors) {
+            rest = other == factor ? rest : SymEngine::mul(rest, other);
+        }
         std::vector<RCP<const Basic>> inners;
         if (SymEngine::is_a_sub<SymEngine::OneArgFunction>(*factor)) {
             inners.push_back(SymEngine::down_cast<const SymEngine::OneArgFunction &>(*factor).get_arg());
@@ -627,7 +670,7 @@ RCP<const Basic> substitution(const RCP<const Basic> &expr, const RCP<const Symb
             if (!depends_on(inner, x) || !linear_coefficient_inverse(inner, x).is_null()) {
                 continue;
             }
-            const auto ratio = simplest_ratio(SymEngine::div(SymEngine::div(expr, factor), SymEngine::diff(inner, x)), x);
+            const auto ratio = simplest_ratio(SymEngine::div(rest, SymEngine::diff(inner, x)), x);
             if (depends_on(ratio, x)) {
                 continue;
             }
@@ -688,7 +731,22 @@ RCP<const Basic> by_parts(const RCP<const Basic> &expr, const RCP<const Symbol> 
         auto &side = differentiated ? u : dv;
         side = SymEngine::mul(side, *factor);
     }
-    if (!depends_on(u, x) || (inverse == factors.end() && (!depends_on(dv, x) || has_inner_root(dv, x)))) {
+    // x*sqrt((1 - x)/x) is simpler in u = sqrt((1 - x)/x), and
+    // (x + 1)*sqrt(x**2 + 1)/x**2 with the formula for these roots.
+    bool has_pole = false;
+    bool has_root = false;
+    bool has_root_of_fraction = false;
+    for (const auto &factor : factors) {
+        if (SymEngine::is_a<SymEngine::Pow>(*factor)) {
+            const auto &power = SymEngine::down_cast<const SymEngine::Pow &>(*factor);
+            const bool is_root = SymEngine::is_a<SymEngine::Rational>(*power.get_exp());
+            has_root = has_root || is_root;
+            has_root_of_fraction = has_root_of_fraction || (is_root && is_fraction_of_polynomials(power.get_base(), x));
+            has_pole = has_pole || (SymEngine::eq(*power.get_base(), *x) && !SymEngine::is_polynomial(*factor, variables));
+        }
+    }
+    const bool has_better_rule = has_root_of_fraction || (has_pole && has_root) || has_inner_root(dv, x);
+    if (!depends_on(u, x) || (inverse == factors.end() && (!depends_on(dv, x) || has_better_rule))) {
         return SymEngine::RCP<const Basic>();
     }
     std::vector<std::size_t> parts;
@@ -705,7 +763,16 @@ RCP<const Basic> by_parts(const RCP<const Basic> &expr, const RCP<const Symbol> 
     if (rest.is_null()) {
         return SymEngine::RCP<const Basic>();
     }
-    return noted(trace, "integration_by_parts", expr, x, SymEngine::add(SymEngine::mul(u, v), distributed(SymEngine::minus_one, rest)), parts);
+    const auto result = noted(
+        trace,
+        "integration_by_parts",
+        expr,
+        x,
+        SymEngine::add(SymEngine::mul(u, v), distributed(SymEngine::minus_one, rest)),
+        parts
+    );
+    note_by_parts(trace, u, dv);
+    return result;
 }
 
 void note_factors(
@@ -859,14 +926,25 @@ bool agree_numerically(const RCP<const Basic> &a, const RCP<const Basic> &b)
         0.2113248654, -0.3849001794, 0.5176380902, -0.8164965809, -1.3779643187, 1.7320508075, 0.0217944947,
         -0.0316227766, 0.0571428571, -2.6457513110,
     };
-    constexpr std::size_t count = std::size(samples);
+    constexpr std::size_t listed = std::size(samples);
+    constexpr std::size_t swept = 120;
+    constexpr std::size_t count = listed + 2 * swept;
+    // Then a sweep of the line and a finer one near 0, for 1/sqrt(-x**2 + 5*x - 6),
+    // which only exists between 2 and 3.
+    const auto sample = [&](std::size_t i) {
+        if (i < listed) {
+            return samples[i];
+        }
+        const auto k = static_cast<double>((i - listed) % swept);
+        return i < listed + swept ? -12.0710678118 + 0.2 * k : -3.0355339059 + 0.05 * k;
+    };
     const auto symbols = SymEngine::free_symbols(*SymEngine::sub(a, b));
     int compared = 0;
     for (std::size_t i = 0; i < count && (i < 5 || compared < 3); ++i) {
         SymEngine::map_basic_basic at;
         auto k = i;
         for (const auto &symbol : symbols) {
-            at[symbol] = SymEngine::real_double(samples[k++ % count]);
+            at[symbol] = SymEngine::real_double(sample(k++ % count));
         }
         try {
             const auto left = SymEngine::eval_double(*substitute_real(a, at));

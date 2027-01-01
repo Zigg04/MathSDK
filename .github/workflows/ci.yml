@@ -19,6 +19,7 @@ permissions:
 env:
   SYMENGINE_TAG: v0.14.0
   BOOST_VERSION: 1.80.0
+  MIMALLOC_TAG: v3.7.3
 
 jobs:
   test:
@@ -78,6 +79,11 @@ jobs:
         run: |
           git clone --depth 1 --branch "$SYMENGINE_TAG" \
             https://github.com/symengine/symengine.git .deps/symengine
+
+      - name: Fetch pinned mimalloc
+        run: |
+          git clone --depth 1 --branch "$MIMALLOC_TAG" \
+            https://github.com/microsoft/mimalloc.git .deps/mimalloc
 
       - name: Fetch pinned Boost headers
         run: |

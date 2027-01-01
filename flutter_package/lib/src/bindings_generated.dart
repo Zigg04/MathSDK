@@ -30,6 +30,14 @@ class MathSdkBindings {
   late final _math_sdk_version = _math_sdk_versionPtr
       .asFunction<ffi.Pointer<ffi.Char> Function()>();
 
+  /// Computes or simplifies `expression`. A power of numbers of more than 100000
+  /// digits, such as `9**(9**9)`, is MATHSDK_STATUS_NOT_IMPLEMENTED, here and in
+  /// every function that reads an expression. `x**(9**9)` is not computed, and
+  /// `1**(9**9)` is 1.
+  ///
+  /// Decimals are added, multiplied and divided as the fractions they stand for:
+  /// `0.1 + 0.2 - 0.3` is `0` and `1/(0.1 + 0.2 - 0.3)` is
+  /// MATHSDK_STATUS_DIVISION_BY_ZERO.
   MathSdkStatus math_sdk_evaluate(
     ffi.Pointer<ffi.Char> expression,
     ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
@@ -66,8 +74,8 @@ class MathSdkBindings {
   /// same status, and on success also writes `out_steps`: a JSON array of
   /// `{"rule", "before", "after"}` objects describing how the result was
   /// reached, in order. Free it with `math_sdk_free_string`. On an error
-  /// `out_steps` is null, except in `math_sdk_integral_steps` for an integral
-  /// that diverges. A step that applies
+  /// `out_steps` is null, except for an integral that diverges, a linear system
+  /// without a solution and a matrix without an inverse. A step that applies
   /// an operation to both sides of an equation (`subtract_both_sides`,
   /// `add_both_sides`, `multiply_both_sides`, `divide_both_sides`) also carries
   /// an `operand` naming what was applied, such as `"9"`, and the substitutions
@@ -333,14 +341,151 @@ class MathSdkBindings {
         )
       >();
 
+  /// The derivative of `dependent` with respect to `variable`, or the second one
+  /// with `order` 2, where an equation relates the two: `-x/y` for
+  /// `x**2 + y**2 = 1`. See math_sdk.h.
+  MathSdkStatus math_sdk_implicit_derivative(
+    ffi.Pointer<ffi.Char> equation,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Char> dependent,
+    int order,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_implicit_derivative(
+        equation,
+        variable,
+        dependent,
+        order,
+        out_result,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_implicit_derivativePtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Int,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_implicit_derivative');
+  late final _math_sdk_implicit_derivative =
+      _math_sdk_implicit_derivativePtr
+          .asFunction<
+            int Function(
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              int,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            )
+          >();
+
+  MathSdkStatus math_sdk_implicit_derivative_steps(
+    ffi.Pointer<ffi.Char> equation,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Char> dependent,
+    int order,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_implicit_derivative_steps(
+        equation,
+        variable,
+        dependent,
+        order,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_implicit_derivative_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Int,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_implicit_derivative_steps');
+  late final _math_sdk_implicit_derivative_steps =
+      _math_sdk_implicit_derivative_stepsPtr
+          .asFunction<
+            int Function(
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              int,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            )
+          >();
+
   /// Writes the roots as a JSON array, `["-2", "2"]`. Solves polynomial and
-  /// rational equations, and exponential and logarithmic equations that reduce
-  /// to them: `4**x - 3*2**x + 2 = 0` through `t = 2**x`, and
-  /// `log(x) + log(x + 3) = log(10)` through `x*(x + 3) = 10`, keeping only the
-  /// roots where every logarithm is defined. Other equations, such as
-  /// `2**x = 3**x` or `sin(x) = 0`, are MATHSDK_STATUS_NOT_IMPLEMENTED;
-  /// `math_sdk_solve_numeric` finds their real roots between two bounds, and
-  /// `math_sdk_solve_trigonometric` the general solution of `sin(x) = 0`.
+  /// rational equations, and equations with roots, absolute values, exponentials
+  /// and logarithms that reduce to them: `4**x - 3*2**x + 2 = 0` through
+  /// `t = 2**x`, `log(x) + log(x + 3) = log(10)` through `x*(x + 3) = 10`, and
+  /// `sqrt(x + 7) = x - 5` through `x + 7 = (x - 5)**2`. Those only have their
+  /// real roots, and none of the ones that such a step adds: the last one is
+  /// `["9"]`, without 2. A root is a decimal, such as `0.430159709001947` for
+  /// `x**(2/3) + x = 1`, when it has no exact form or the equation has decimals.
+  /// An equation that does not reduce, such as `sqrt(x) + sin(x) = 1` or
+  /// `x**2 = 2**x`, has all its real roots too: they are searched in an interval
+  /// that is shown to have them all.
+  /// A polynomial of degree 5 to 64 is solved by its factors, with its complex
+  /// roots: `x**5 - x = 0` through `x*(x**4 - 1) = 0`. The factors it finds are a
+  /// power of the variable, those of a rational root of the variable or of a power
+  /// of it, and quadratic ones. When one of degree 5 or more is left, as in
+  /// `(x - 1)*(x**5 - x - 1) = 0`, it is MATHSDK_STATUS_NOT_IMPLEMENTED: the roots
+  /// that were found are not returned alone.
+  /// MATHSDK_STATUS_NOT_IMPLEMENTED: an equation that every value of an interval
+  /// solves, such as `abs(x) = x`; one with infinitely many roots, such as
+  /// `sin(x) = 0`, or whose roots cannot be shown to be all; and one whose roots
+  /// need a condition on a letter, such as `sqrt(x) = a`, which
+  /// `math_sdk_solve_parametric` solves. `math_sdk_solve_numeric` finds real roots
+  /// between two bounds, and `math_sdk_solve_trigonometric` the general solution
+  /// of `sin(x) = 0`.
+  ///
+  /// The steps of a polynomial of degree 5 or more use `common_factor`
+  /// (`x**5 - x = 0` -> `x*(x**4 - 1) = 0`), `factor` (`x**6 - 7*x**3 - 8 = 0` ->
+  /// `(x**3 + 1)*(x**3 - 8) = 0`) and `zero_product` (that product ->
+  /// `x**3 + 1 = 0, x**3 - 8 = 0`), and then the ones of each factor.
+  ///
+  /// The steps of an equation with roots, absolute values, exponentials and
+  /// logarithms have the rules that `math_sdk_solve_trigonometric` lists for them,
+  /// with equations in place of families, and these:
+  /// - `eliminate_root`, for a root that is there with two powers, as after
+  /// raising `x**(1/3) + (x + 7)**(1/3) = 3` to the third: multiplies by the
+  /// conjugates, and gives the root that goes in `operand`.
+  /// - `reject_solution`, from `sqrt(2 + 7) = 2 - 5` to `3 != -3`: why a solution
+  /// that `check_solutions` drops is not one.
+  /// - `always_true`, for an equation that became `0 = 0`.
+  /// - `decimals_to_fractions` first, from `sqrt(x) = 1.5` to `sqrt(x) = 3/2`, and
+  /// `write_as_decimal` last, from `x = 9/4` to `x = 2.25`. Any equation with
+  /// decimals has them, except a linear one, which is solved as typed.
+  /// - `search_interval`, from `sqrt(x) + sin(x) = 1` to `x >= 0, x <= 5`: where
+  /// all the roots are. `numeric_search` finds them there, and
+  /// `verify_solution` puts an exact one in the equation: `4**2 = 2**4` ->
+  /// `16 = 16`.
   MathSdkStatus math_sdk_solve(
     ffi.Pointer<ffi.Char> equation,
     ffi.Pointer<ffi.Char> variable,
@@ -419,7 +564,8 @@ class MathSdkBindings {
   /// coefficients are rational: with infinitely many solutions each free
   /// variable maps to itself (`{"x": "1 - y", "y": "y"}`), and with none it is
   /// MATHSDK_STATUS_DOMAIN_ERROR. With parameters or decimals such a system is
-  /// MATHSDK_STATUS_NOT_IMPLEMENTED.
+  /// MATHSDK_STATUS_NOT_IMPLEMENTED. With letters in the coefficients, the
+  /// solution holds where their determinant is not 0, as the steps say.
   MathSdkStatus math_sdk_solve_linear_system(
     ffi.Pointer<ffi.Char> equations,
     ffi.Pointer<ffi.Char> variables,
@@ -500,10 +646,20 @@ class MathSdkBindings {
           >();
 
   /// `math_sdk_solve_linear_system` with the steps of a chosen `method`,
-  /// `"elimination"` or `"substitution"`, where
-  /// `math_sdk_solve_linear_system_steps` uses Cramer's rule. For two equations
-  /// in two variables with rational coefficients and a unique solution; any
-  /// other solvable system is MATHSDK_STATUS_NOT_IMPLEMENTED.
+  /// `"elimination"`, `"substitution"`, `"gauss_jordan"` or `"cramer"`.
+  /// `math_sdk_solve_linear_system_steps` uses Gauss-Jordan with three or more
+  /// variables and rational coefficients, or without a unique solution, and Cramer's
+  /// rule otherwise. Elimination and substitution are for two equations in two
+  /// variables with rational coefficients and a unique solution; `"cramer"` for as
+  /// many equations as variables and a unique solution, and `"gauss_jordan"` for
+  /// rational coefficients. Any other solvable system is
+  /// MATHSDK_STATUS_NOT_IMPLEMENTED.
+  ///
+  /// Gauss-Jordan has a step for each row operation: `swap_rows`, `scale_row` and
+  /// `add_row_multiple`, which adds `data.factor` times the row `data.with` to the
+  /// row `data.row`, both counted from 1. `data.columns` is how many columns are on
+  /// the left of the bar. A system without a solution ends in `inconsistent_row`,
+  /// and its steps come with MATHSDK_STATUS_DOMAIN_ERROR.
   MathSdkStatus math_sdk_solve_linear_system_method_steps(
     ffi.Pointer<ffi.Char> equations,
     ffi.Pointer<ffi.Char> variables,
@@ -542,6 +698,95 @@ class MathSdkBindings {
           .asFunction<
             int Function(
               ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            )
+          >();
+
+  /// Two equations in two variables that do not have to be linear. Writes the
+  /// real solutions, sorted, or `[]`:
+  /// `[{"x": "2", "y": "3"}, {"x": "3", "y": "2"}]` for `x*y = 6; x + y = 5`.
+  /// A value is a decimal when it has no short exact form or when the system has
+  /// decimals. When one variable can take any value it maps to itself,
+  /// `[{"x": "-y + 1", "y": "y"}]`. Infinitely many solutions that are not like
+  /// that, such as those of a circle, other letters and more equations or
+  /// variables are MATHSDK_STATUS_NOT_IMPLEMENTED, as is a system that does not
+  /// reduce to one equation in one variable.
+  MathSdkStatus math_sdk_solve_nonlinear_system(
+    ffi.Pointer<ffi.Char> equations,
+    ffi.Pointer<ffi.Char> variables,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_solve_nonlinear_system(
+        equations,
+        variables,
+        out_result,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_solve_nonlinear_systemPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_solve_nonlinear_system');
+  late final _math_sdk_solve_nonlinear_system =
+      _math_sdk_solve_nonlinear_systemPtr
+          .asFunction<
+            int Function(
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            )
+          >();
+
+  MathSdkStatus math_sdk_solve_nonlinear_system_steps(
+    ffi.Pointer<ffi.Char> equations,
+    ffi.Pointer<ffi.Char> variables,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_solve_nonlinear_system_steps(
+        equations,
+        variables,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_solve_nonlinear_system_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_solve_nonlinear_system_steps');
+  late final _math_sdk_solve_nonlinear_system_steps =
+      _math_sdk_solve_nonlinear_system_stepsPtr
+          .asFunction<
+            int Function(
               ffi.Pointer<ffi.Char>,
               ffi.Pointer<ffi.Char>,
               ffi.Pointer<ffi.Pointer<ffi.Char>>,
@@ -662,33 +907,42 @@ class MathSdkBindings {
   /// When it diverges, and only then, `math_sdk_integral_steps` writes `out_steps`
   /// along with that status:
   /// - `singular_point`, `2*x - 6 = 0` to `x = 3`, with `data.point` and
-  ///   `data.position`: `inside`, `lower_bound` or `upper_bound`. It is left out
-  ///   at `oo` and `-oo`.
+  /// `data.position`: `inside`, `lower_bound` or `upper_bound`. It is left out
+  /// at `oo` and `-oo`.
   /// - The steps of the antiderivative and its limit from one side, enough for the
-  ///   integral to diverge: `limit_at_singular_point`, `limit_at_lower_bound` or
-  ///   `limit_at_upper_bound`, with `data.point`, `data.direction` as in
-  ///   `math_sdk_limit` and `data.value`, which is null when the limit does not
-  ///   exist. They are left out when there is no antiderivative or its limit is
-  ///   unknown.
+  /// integral to diverge: `limit_at_singular_point`, `limit_at_lower_bound` or
+  /// `limit_at_upper_bound`, with `data.point`, `data.direction` as in
+  /// `math_sdk_limit` and `data.value`, which is null when the limit does not
+  /// exist. They are left out when there is no antiderivative or its limit is
+  /// unknown.
   /// - `integral_diverges`, from the integral to `Diverges`, with `data.point` and
-  ///   `data.position`.
+  /// `data.position`.
   ///
   /// An integrand outside the table of rules is rewritten until the table covers
   /// it, and the steps say how:
   /// - `polynomial_division`, `split_fraction`, `expand`, `complete_square` and
-  ///   `cancel_common_factor`.
+  /// `cancel_common_factor`.
   /// - Partial fractions: `factor_denominator`, `partial_fractions_form`,
-  ///   `clear_denominators`, `find_coefficients` and `partial_fractions`.
+  /// `clear_denominators`, `find_coefficients` and `partial_fractions`.
   /// - `power_reduction`, `pythagorean_identity`, `product_to_sum` and
-  ///   `exponential_form`, which writes `sinh(x)` with `exp(x)`.
+  /// `exponential_form`, which writes `sinh(x)` with `exp(x)`.
   /// - `change_variable`, from `u = 6*x + 1` to `(1/6)*Integral(atan(u), u)`. The
-  ///   steps that follow are in `u`, up to the `linear_substitution` or
-  ///   `u_substitution` that comes back to `x`. A change that takes a single step
-  ///   has only the latter. The new variable is the first of `u`, `t`, `w`, `v`
-  ///   and `s` that is not in the integrand.
+  /// steps that follow are in `u`, up to the `linear_substitution` or
+  /// `u_substitution` that comes back to `x`. A change that takes a single step
+  /// has only the latter. The new variable is the first of `u`, `t`, `w`, `v`
+  /// and `s` that is not in the integrand.
+  /// - `integration_by_parts`, with `data.u`, the part that is differentiated, and
+  /// `data.dv`, the one that is integrated, without `dx`: `x` and `exp(x)` for
+  /// `x*exp(x)`, `log(x)` and `1` for `log(x)`. `u` is the logarithm or the
+  /// inverse function when there is one, and the polynomial otherwise. They name
+  /// the parts of `u*v - Integral(v*du)`, so `u` can be `u**2` after
+  /// `change_variable`.
   /// - `cyclic_by_parts`, whose `after` has the same integral again, as
-  ///   `exp(x)*sin(x) - exp(x)*cos(x) - Integral(exp(x)*sin(x), x)`, and
-  ///   `solve_for_integral`, which solves for it.
+  /// `exp(x)*sin(x) - exp(x)*cos(x) - Integral(exp(x)*sin(x), x)`, and
+  /// `solve_for_integral`, which solves for it.
+  /// - Absolute values, only between bounds: `absolute_value_zeros`, from
+  /// `x - 1 = 0` to `x = 1`; `split_absolute_value`, into one integral for each
+  /// piece; the steps of each piece; and `add_pieces`, from `(1/2) + 2` to `5/2`.
   ///
   /// MATHSDK_STATUS_NOT_IMPLEMENTED covers the integrals without an elementary
   /// antiderivative, such as the one of `exp(x**2)`, and some that have one, such
@@ -788,6 +1042,107 @@ class MathSdkBindings {
         )
       >();
 
+  /// Writes the value of a definite integral in decimals, also when it has no
+  /// elementary antiderivative: `{"value":"0.746824132812","digits":12}` for
+  /// `exp(-x**2)` from 0 to 1. The value differs from the integral in less than one
+  /// unit of the figure number `digits`, from 3 to 15; zeros at the end are counted
+  /// but not written, so `{"value":"2.5","digits":12}` is 2.50000000000. It is
+  /// proven with bounds of the integrand on every part of the interval, not
+  /// estimated. A bound may be `oo` or `-oo`.
+  ///
+  /// One without a value is MATHSDK_STATUS_DOMAIN_ERROR, as in math_sdk_integral.
+  /// MATHSDK_STATUS_NOT_IMPLEMENTED covers the integrals with other variables and
+  /// those whose first 3 figures cannot be proven.
+  MathSdkStatus math_sdk_integral_numeric(
+    ffi.Pointer<ffi.Char> expression,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Char> lower_bound,
+    ffi.Pointer<ffi.Char> upper_bound,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_integral_numeric(
+        expression,
+        variable,
+        lower_bound,
+        upper_bound,
+        out_result,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_integral_numericPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_integral_numeric');
+  late final _math_sdk_integral_numeric = _math_sdk_integral_numericPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
+  /// Writes the value in decimals of an expression with definite integrals, each one
+  /// as `Integral(f, x, a, b)`: `{"value":"1.74682413281","digits":12}` for
+  /// `Integral(exp(-x**2), x, 0, 1) + 1`. The result is read as that of
+  /// math_sdk_integral_numeric, and `digits` counts what the errors of all the
+  /// integrals add up to. An integral with an exact value adds none.
+  ///
+  /// An integral without a value is MATHSDK_STATUS_DOMAIN_ERROR, also when it is
+  /// cancelled or multiplied by 0. MATHSDK_STATUS_NOT_IMPLEMENTED covers other
+  /// letters, an integral inside another one, values that are not real, and those
+  /// whose first 3 figures cannot be proven, as in a difference too close to 0.
+  MathSdkStatus math_sdk_evaluate_integrals(
+    ffi.Pointer<ffi.Char> expression,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_evaluate_integrals(expression, out_result, out_error),
+    );
+  }
+
+  late final _math_sdk_evaluate_integralsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_evaluate_integrals');
+  late final _math_sdk_evaluate_integrals = _math_sdk_evaluate_integralsPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
+  /// Writes the expansion in powers of `variable - around_point`, with every term
+  /// below `order`: `x**(-1) + (1/6)*x + (7/360)*x**3 + O(x**4)` for `1/sin(x)`
+  /// around 0 to order 4. One without such an expansion, as `sin(1/x)` around 0,
+  /// or that is different on each side, as `sqrt(x**2 + x**3)`, is
+  /// MATHSDK_STATUS_NOT_IMPLEMENTED, and so is one that divides by the variable and
+  /// has a function whose digits are not computed, such as `gamma(x)`.
   MathSdkStatus math_sdk_series(
     ffi.Pointer<ffi.Char> expression,
     ffi.Pointer<ffi.Char> variable,
@@ -882,6 +1237,11 @@ class MathSdkBindings {
         )
       >();
 
+  /// `operation` is `"determinant"`, `"inverse"`, `"transpose"`, `"add"` or
+  /// `"multiply"`, and a matrix is `"rows;cols;v0,v1,..."`, row by row. With
+  /// rational entries the steps of an inverse from 3x3 on, and of a determinant from
+  /// 5x5 on, are row operations, up to 10x10. A matrix without an inverse is
+  /// MATHSDK_STATUS_DOMAIN_ERROR, and its steps end in `singular_matrix`.
   MathSdkStatus math_sdk_matrix_op(
     ffi.Pointer<ffi.Char> operation,
     ffi.Pointer<ffi.Char> matrix_a,
@@ -955,6 +1315,85 @@ class MathSdkBindings {
         int Function(
           ffi.Pointer<ffi.Char>,
           ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
+  /// Eigenvalues and eigenvectors of a square matrix up to 8x8 with rational
+  /// entries; a decimal is read as a fraction. For `2;2;2,1,1,2`:
+  /// `{"polynomial": "t**2 - 4*t + 3", "variable": "t", "eigenvalues": [{"value":
+  /// "1", "multiplicity": 1, "vectors": [["1", "-1"]]}, {"value": "3",
+  /// "multiplicity": 1, "vectors": [["1", "1"]]}], "diagonalizable": true}`.
+  ///
+  /// `polynomial` is det(A - t*I). The real eigenvalues come first and in increasing
+  /// order, and `multiplicity` is how many times the polynomial has each one.
+  /// `vectors` are a basis of its eigenspace, without fractions or common factors.
+  /// `diagonalizable` counts the complex eigenvalues too. An eigenvalue that only
+  /// has a long exact form is a decimal, as are its vectors. It is
+  /// MATHSDK_STATUS_NOT_IMPLEMENTED with letters or roots in the entries, and with
+  /// two or more pairs of complex eigenvalues without a short exact form.
+  ///
+  /// The steps are `characteristic_matrix`, the ones of the determinant up to 3x3,
+  /// `characteristic_equation`, the ones that solve it, and for each eigenvalue
+  /// `use_eigenvalue`, its row operations and `read_eigenvectors`, with
+  /// `data.eigenvalue`.
+  MathSdkStatus math_sdk_eigen(
+    ffi.Pointer<ffi.Char> matrix,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_eigen(matrix, out_result, out_error),
+    );
+  }
+
+  late final _math_sdk_eigenPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_eigen');
+  late final _math_sdk_eigen = _math_sdk_eigenPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
+  MathSdkStatus math_sdk_eigen_steps(
+    ffi.Pointer<ffi.Char> matrix,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_eigen_steps(matrix, out_result, out_steps, out_error),
+    );
+  }
+
+  late final _math_sdk_eigen_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_eigen_steps');
+  late final _math_sdk_eigen_steps = _math_sdk_eigen_stepsPtr
+      .asFunction<
+        int Function(
           ffi.Pointer<ffi.Char>,
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
@@ -1057,6 +1496,253 @@ class MathSdkBindings {
             )
           >();
 
+  /// Solves a separable differential equation for y, as a JSON object. `equation`
+  /// has the derivative as `Derivative(y, x)`, which does not need to be alone:
+  /// `x*Derivative(y, x) = y`.
+  ///
+  /// - `implicit`: the equation of both integrals, `log(abs(y)) = (1/2)*x**2 + C`.
+  /// - `constant`: the letter of the constant, `C`, or the next of `K`, `C1` and `C2`
+  ///   that the equation does not use. Null with an initial condition.
+  /// - `solutions`: y as `{"value": "C*exp((1/2)*x**2)", "conditions": []}`, for any
+  ///   value of the constant, which is not always the one of `implicit`. Each one is a
+  ///   solution where its `conditions` hold, as `C + x >= 0`. With a `period`, adding
+  ///   any multiple of it gives others. It is `[]` when y cannot be solved for, and
+  ///   `implicit` is then the answer.
+  /// - `constant_solutions`: the numbers that are a solution, such as `0`, which
+  ///   dividing by the part of y loses. Null when they are not known.
+  ///
+  /// With `initial_x` and `initial_y`, both or neither null, it is the solution with
+  /// that value there: `{"implicit": "log(abs(y)) = (1/2)*x**2 + log(3)", "constant":
+  /// null, "solutions": [{"value": "3*exp((1/2)*x**2)", "conditions": []}],
+  /// "constant_solutions": []}` for `0` and `3`. It holds as far as it goes without a
+  /// break on both sides of `initial_x`. Where the equation has no value it is
+  /// MATHSDK_STATUS_DOMAIN_ERROR.
+  ///
+  /// The equation may have other letters, as `Derivative(y, t) = k*y`. One that is
+  /// not separable, that has an integral that math_sdk_integral does not find, or
+  /// that may have more than one solution through the initial condition, as
+  /// `Derivative(y, x) = y**(2/3)` from `0`, is MATHSDK_STATUS_NOT_IMPLEMENTED.
+  ///
+  /// The steps are `isolate_derivative`, `write_as_product` (`x*y + y` ->
+  /// `(x + 1)*y`), `constant_solutions`, `separate_variables`, the ones of both
+  /// integrals, `integrate_both_sides`, `remove_logarithms` (to `y = C*exp(...)`),
+  /// `use_initial_condition` (to `C = 3`, with `x` and `y` in `data`),
+  /// `substitute_constant` and `solve_for_function`.
+  MathSdkStatus math_sdk_ode_solve(
+    ffi.Pointer<ffi.Char> equation,
+    ffi.Pointer<ffi.Char> x_variable,
+    ffi.Pointer<ffi.Char> y_variable,
+    ffi.Pointer<ffi.Char> initial_x,
+    ffi.Pointer<ffi.Char> initial_y,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_ode_solve(
+        equation,
+        x_variable,
+        y_variable,
+        initial_x,
+        initial_y,
+        out_result,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_ode_solvePtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_ode_solve');
+  late final _math_sdk_ode_solve = _math_sdk_ode_solvePtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
+  MathSdkStatus math_sdk_ode_solve_steps(
+    ffi.Pointer<ffi.Char> equation,
+    ffi.Pointer<ffi.Char> x_variable,
+    ffi.Pointer<ffi.Char> y_variable,
+    ffi.Pointer<ffi.Char> initial_x,
+    ffi.Pointer<ffi.Char> initial_y,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_ode_solve_steps(
+        equation,
+        x_variable,
+        y_variable,
+        initial_x,
+        initial_y,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_ode_solve_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_ode_solve_steps');
+  late final _math_sdk_ode_solve_steps = _math_sdk_ode_solve_stepsPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
+  /// Says whether the sum of `term` from the whole number `start` to infinity
+  /// converges, as `{"convergence": "absolute", "test": "ratio_test", "sum": null}` for
+  /// `2**n/factorial(n)` from `0`.
+  ///
+  /// - `convergence`: `absolute`, `conditional` (it converges, and the sum of its
+  ///   absolute values does not) or `divergent`. A series of positive terms that
+  ///   converges is `absolute`.
+  /// - `test`: the one that decides, which is the rule of the last step.
+  /// - `sum`: of a geometric series that converges, of a sum of them or of a
+  ///   telescoping series, as `1` for `1/(n*(n + 1))` from `1`. Null for the rest.
+  ///
+  /// The tests, in the order they are tried, are `sum_of_series` (several geometric
+  /// series, after a `split_series`), `geometric_series`, `nth_term_test`,
+  /// `telescoping_series` (after its partial fractions), `p_series`, `root_test`, `ratio_test`, `limit_comparison_test`, `integral_test`,
+  /// `comparison_test` and, for a sign that alternates, `alternating_series_test`.
+  /// With a `(-1)**n` they look at the absolute values, and then at the sign only when
+  /// those diverge.
+  ///
+  /// A step has the name of its test. `before` is what it looks at, `after` what it
+  /// gives, and `data` has `converges` and the numbers of the test: `ratio`, `first` and
+  /// `sum`; `alternates`; `p`; `limit`; `with` and `p`; `from`; `with`;
+  /// `decreases_from`. The steps of its limit or integral are before it.
+  ///
+  /// It is MATHSDK_STATUS_DOMAIN_ERROR when a term has no value, as `1/(n - 3)` from
+  /// `1`. A term with other letters, or that no test decides, as `sin(n)/n`, is
+  /// MATHSDK_STATUS_NOT_IMPLEMENTED.
+  MathSdkStatus math_sdk_series_convergence(
+    ffi.Pointer<ffi.Char> term,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Char> start,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_series_convergence(
+        term,
+        variable,
+        start,
+        out_result,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_series_convergencePtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_series_convergence');
+  late final _math_sdk_series_convergence = _math_sdk_series_convergencePtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
+  MathSdkStatus math_sdk_series_convergence_steps(
+    ffi.Pointer<ffi.Char> term,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Char> start,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_series_convergence_steps(
+        term,
+        variable,
+        start,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_series_convergence_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_series_convergence_steps');
+  late final _math_sdk_series_convergence_steps =
+      _math_sdk_series_convergence_stepsPtr
+          .asFunction<
+            int Function(
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            )
+          >();
+
   /// Writes `{"equivalent": true|false, "differ_at": [...]}`. `equivalent`
   /// means both expressions take the same value wherever both are defined;
   /// `differ_at` lists the values of `variable` where only one of them is
@@ -1113,17 +1799,19 @@ class MathSdkBindings {
   /// order: `["0.739085133215161"]` for `cos(x) = x` between `0` and `1`. Use it
   /// where math_sdk_solve has no exact roots. Each root is refined at 150 digits
   /// and written to 15; with a function such as `gamma`, refined only in double
-  /// precision, the last digit can be off. A value where only one side is
-  /// defined is never a root, and solutions that fill an interval, such as
-  /// `x = abs(x)`, are MATHSDK_STATUS_NOT_IMPLEMENTED.
+  /// precision, the last digit can be off. A value where something typed is not
+  /// defined is never a root, even if it cancels: `x + log(x) - log(x) = -1` has
+  /// none. Solutions that fill an interval, such as `x = abs(x)`, and a function
+  /// with no numeric values, such as `zeta`, are MATHSDK_STATUS_NOT_IMPLEMENTED.
   ///
   /// A root where the two sides touch without crossing, such as that of
   /// `(x - 1)**2 = 0`, is listed once.
   ///
   /// Warning: the interval is sampled in 1000 steps. Three or more roots within
-  /// one step, a root where one side stops being defined, such as that of
-  /// `sqrt(x) = 0`, and one where they touch in an equation with a function such
-  /// as `gamma` can be missed.
+  /// one step and one where the sides touch in an equation with a function such
+  /// as `gamma` can be missed. Next to a pole or to the edge of the domain it is
+  /// sampled closer, so `sqrt(x) = 0` and `1/x = 5000` have their root, but not
+  /// where roots or poles pile up without end, as those of `sin(1/x)` do.
   MathSdkStatus math_sdk_solve_numeric(
     ffi.Pointer<ffi.Char> equation,
     ffi.Pointer<ffi.Char> variable,
@@ -1236,23 +1924,37 @@ class MathSdkBindings {
         )
       >();
 
-  /// Writes the real solution of `inequality`, polynomial or rational with one
-  /// of <, <=, > or >=, as a JSON array of intervals in increasing order:
+  /// Writes the real solution of `inequality` with one of <, <=, > or >= as a JSON
+  /// array of intervals in increasing order:
   /// `x**2 - 4 > 0` is `[{"lower": "-oo", "upper": "-2", "lower_closed": false,
   /// "upper_closed": false}, {"lower": "2", "upper": "oo", "lower_closed": false,
   /// "upper_closed": false}]`, `x**2 <= 0` is the single point
   /// `[{"lower": "0", "upper": "0", "lower_closed": true, "upper_closed": true}]`
   /// and `x**2 < 0` is `[]`. Bounds are exact, such as `sqrt(2)`, and a zero of
-  /// a denominator is never part of the solution. An equation, a chain such as
-  /// `1 < x < 3`, or a missing comparison is MATHSDK_STATUS_INVALID_ARGUMENT;
-  /// parameters, other functions, and bounds that are roots of a polynomial of
+  /// a denominator is never part of the solution, nor a value that leaves a
+  /// negative number in an even root: `sqrt(x) < 2` is from `0`, included, to `4`.
+  /// An equation, a chain such as `1 < x < 3`, or a missing comparison is
+  /// MATHSDK_STATUS_INVALID_ARGUMENT; parameters, other functions, and polynomial
+  /// or rational inequalities with bounds that are roots of a polynomial of
   /// degree 3 or more without an exact real form are
-  /// MATHSDK_STATUS_NOT_IMPLEMENTED. The steps bring it to `p/q > 0`
+  /// MATHSDK_STATUS_NOT_IMPLEMENTED. With roots or absolute values those bounds
+  /// are decimals, and so are all of them when the inequality has decimals. The
+  /// steps bring it to `p/q > 0`
   /// (`move_terms`, `common_denominator`), exclude the zeros of `q`
   /// (`domain_restriction`), solve `p = 0` (`related_equation`), test one value
   /// in each interval between the zeros of `p` and `q` (`sign_table`, whose
   /// `data.intervals` lists each interval with its `test` value and its `sign`)
   /// and add the zeros of `p` that the relation allows (`include_endpoints`).
+  ///
+  /// With roots or absolute values, the steps say what the inequality needs to be
+  /// real (`domain_restriction`, `root_domain`) and where it is so
+  /// (`domain_intervals`, `x**2 - 4 >= 0` to `(-oo, -2] U [2, oo)`), solve the
+  /// equation of both sides as they are, as `abs(x - 1) = 3` (`related_equation`),
+  /// and test the intervals. The ones of `data.intervals` leave out where it is
+  /// not real and are closed at an end where it is real and not 0: `[0, 4)` for
+  /// `sqrt(x) < 2`, and `[0, 0]` for a point on its own. When the equation holds
+  /// in a whole interval, as in `abs(x) >= x`, `equality_intervals` gives it and
+  /// its `sign` is `zero`.
   MathSdkStatus math_sdk_solve_inequality(
     ffi.Pointer<ffi.Char> inequality,
     ffi.Pointer<ffi.Char> variable,
@@ -1327,23 +2029,305 @@ class MathSdkBindings {
             )
           >();
 
+  /// The same for an inequality that repeats, with the variable only inside sin,
+  /// cos, tan, sec, csc and cot, as a JSON object with the intervals of one turn
+  /// and its `period`, both exact: `sin(x) > 1/2` is `{"period": "2*pi",
+  /// "intervals": [{"lower": "(1/6)*pi", "upper": "(5/6)*pi", "lower_closed":
+  /// false, "upper_closed": false}]}`, which is every
+  /// `((1/6)*pi + 2*k*pi, (5/6)*pi + 2*k*pi)` with a whole k. The intervals are in
+  /// increasing order. The lower bound is negative in one that goes around 0, as
+  /// the `-(1/3)*pi` of `cos(x) > 1/2`. No value is `"intervals": []`, and every
+  /// one is a single interval from `-oo` to `oo`.
+  ///
+  /// It is MATHSDK_STATUS_NOT_IMPLEMENTED when the variable is anywhere else, as in
+  /// `x + sin(x) > 0`, which math_sdk_solve_inequality solves, when the turns have
+  /// no common period, as in `sin(x) + sin(pi*x) > 0`, and when
+  /// math_sdk_solve_trigonometric does not solve its equation. The steps are the
+  /// ones of that function for the equation (`related_equation`), one test in each
+  /// interval of a turn (`sign_table`) and the ends that the relation allows
+  /// (`include_endpoints`).
+  MathSdkStatus math_sdk_solve_trigonometric_inequality(
+    ffi.Pointer<ffi.Char> inequality,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_solve_trigonometric_inequality(
+        inequality,
+        variable,
+        out_result,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_solve_trigonometric_inequalityPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_solve_trigonometric_inequality');
+  late final _math_sdk_solve_trigonometric_inequality =
+      _math_sdk_solve_trigonometric_inequalityPtr
+          .asFunction<
+            int Function(
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            )
+          >();
+
+  MathSdkStatus math_sdk_solve_trigonometric_inequality_steps(
+    ffi.Pointer<ffi.Char> inequality,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_solve_trigonometric_inequality_steps(
+        inequality,
+        variable,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_solve_trigonometric_inequality_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_solve_trigonometric_inequality_steps');
+  late final _math_sdk_solve_trigonometric_inequality_steps =
+      _math_sdk_solve_trigonometric_inequality_stepsPtr
+          .asFunction<
+            int Function(
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            )
+          >();
+
+  /// The study of a function of one variable, as a JSON object:
+  ///
+  /// - `domain`: its intervals, as the ones of math_sdk_solve_inequality.
+  /// - `period`: null, or its smallest period, as `2*pi`. With a period, everything
+  ///   else is the part of one turn, and each point and interval repeats by adding
+  ///   `k*period` for every whole k.
+  /// - `symmetry`: `even`, `odd` or `none`. A domain that is not the same on both
+  ///   sides of 0 has none.
+  /// - `y_intercept`: its value at 0, or null when it has none. `zeros`: where it
+  ///   is 0.
+  /// - `discontinuities`: the points without a value inside the domain, as
+  ///   `{"x": "3", "kind": "removable", "left": "6", "right": "6"}`, with the limit
+  ///   from each side. The kind is `removable` when both are the same number, `jump`
+  ///   when they are two, and `infinite` when one of them is `oo` or `-oo`.
+  /// - `vertical_asymptotes`: the value of the variable in each one. `asymptotes`:
+  ///   the lines it tends to far away, as `{"line": "x + 1", "toward": "oo"}`, which
+  ///   are horizontal without the variable.
+  /// - `increasing`, `decreasing` and `constant`: open intervals. `maxima` and
+  ///   `minima`: its local ones, as `{"x": "0", "y": "1"}`, inside the domain: an end
+  ///   of it, as 0 in `sqrt(x)`, is not one.
+  /// - `concave_up` and `concave_down`: open intervals. `inflections`: where the
+  ///   concavity changes and the graph has a tangent, which may be vertical. A corner,
+  ///   as the ones of `abs(x**2 - 1)`, is not one.
+  /// - `unknown`: what was not proven, among `symmetry`, `y_intercept`,
+  ///   `zeros`, `discontinuities`, `asymptotes`, `monotonicity` and `concavity`. Its keys are
+  ///   then missing and everything else is still right.
+  ///
+  /// The values are exact, and decimals when they have no exact form or when the
+  /// function has decimals. It is MATHSDK_STATUS_NOT_IMPLEMENTED when the domain is
+  /// not found, and with any other letter.
+  ///
+  /// There is a step for each of them: `function_domain`, `function_period`,
+  /// `function_symmetry` (f(-x), with `data.symmetry`), `y_intercept`,
+  /// `x_intercepts`, `discontinuity`, `vertical_asymptote`, `horizontal_asymptote`,
+  /// `oblique_asymptote`, `first_derivative`, `monotonicity`, `local_maximum`,
+  /// `local_minimum`, `second_derivative`, `concavity` and `inflection_point`. The
+  /// `data` of a point has its `x` and `y`, and the one of `monotonicity` and
+  /// `concavity` the sign of the derivative in each of its `intervals`, as
+  /// `sign_table`.
+  MathSdkStatus math_sdk_study(
+    ffi.Pointer<ffi.Char> expression,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_study(expression, variable, out_result, out_error),
+    );
+  }
+
+  late final _math_sdk_studyPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_study');
+  late final _math_sdk_study = _math_sdk_studyPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
+  MathSdkStatus math_sdk_study_steps(
+    ffi.Pointer<ffi.Char> expression,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_study_steps(
+        expression,
+        variable,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_study_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_study_steps');
+  late final _math_sdk_study_steps = _math_sdk_study_stepsPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
   /// Writes the general solution of a trigonometric equation as a JSON array of
   /// families, each meaning `variable = value + k*period` for every integer k,
   /// with `value` in [0, period) and in increasing order: `sin(x) = 1/2` is
   /// `[{"value": "(1/6)*pi", "period": "2*pi"}, {"value": "(5/6)*pi", "period": "2*pi"}]`
-  /// and `sin(x) = 0` is `[{"value": "0", "period": "pi"}]`. Every sin, cos and
-  /// tan must have the same argument `a*x + b`, with `a` rational, and the
-  /// equation must be polynomial or rational in one of them, such as
-  /// `2*cos(x)**2 - cos(x) - 1 = 0`; with both sin and cos, one of them only in
-  /// even powers, which are rewritten with `sin(x)**2 = 1 - cos(x)**2`.
-  /// `sin(x) = 2` is `[]`. Other equations, and an identity such as
-  /// `sin(x)**2 + cos(x)**2 = 1`, are MATHSDK_STATUS_NOT_IMPLEMENTED. The steps
+  /// and `sin(x) = 0` is `[{"value": "0", "period": "pi"}]`. Each family has its
+  /// own period. Every sin, cos and tan must have the same argument `a*x + b`,
+  /// with `a` rational, and the equation must be polynomial or rational in one of
+  /// them, such as `2*cos(x)**2 - cos(x) - 1 = 0`; with both sin and cos, one of
+  /// them only in even powers, which are rewritten with
+  /// `sin(x)**2 = 1 - cos(x)**2`. These are reduced to that form:
+  /// - sin and cos of multiples of an angle, up to 6 times, such as
+  /// `sin(2*x) = cos(x)`: `multiple_angle_identity`, to
+  /// `2*sin(x)*cos(x) = cos(x)`.
+  /// - A product, or a sum with a common factor: `common_factor`, to
+  /// `cos(x)*(-1 + 2*sin(x)) = 0`, and `zero_product`, to
+  /// `cos(x) = 0, -1 + 2*sin(x) = 0`. The steps of each factor follow, one after
+  /// the other, and the last `simplify_families` joins their solutions.
+  /// - `a*sin(x) + b*cos(x) = 0`: `divide_by_cosine`, from `sin(x) = cos(x)` to
+  /// `tan(x) = 1`, with `cos(x)` in `operand`.
+  /// - `a*sin(x) + b*cos(x) = c`: `isolate_sine_and_cosine`, unless it is already
+  /// so; `divide_by_amplitude`, by `sqrt(a**2 + b**2)`, in `operand`;
+  /// `angle_of_coefficients`, to
+  /// `cos((1/4)*pi)*sin(x) + sin((1/4)*pi)*cos(x) = (1/2)*sqrt(2)`, only when
+  /// the angle is a multiple of pi; and `angle_sum_identity`, to
+  /// `sin(x + (1/4)*pi) = (1/2)*sqrt(2)`. When `a` and `b` have different signs
+  /// the last two are in the cosine of the sum.
+  /// - `sin(x)*cos(x)`, such as `2*sin(x)*cos(x) = 1/2`: `double_angle_identity`,
+  /// to `sin(2*x) = 1/2`.
+  /// - sin and cos with only even degrees, or only odd ones, such as
+  /// `sin(x)**3 = cos(x)`: `pythagorean_identity`, which takes every term to the
+  /// same degree with `sin(x)**2 + cos(x)**2`, and `divide_by_cosine`, with
+  /// `cos(x)**3` in `operand`, to an equation in `tan(x)`.
+  /// - An equation that is the same with sin and cos swapped, such as
+  /// `sin(x) + cos(x) + sin(x)*cos(x) = 1`: `sum_and_product_identity`, which
+  /// writes it with `sin(x) + cos(x)`; `substitution`, of `u` for that sum; and
+  /// `undo_substitution`, from `u = 1, u = -3` to
+  /// `sin(x) + cos(x) = 1, sin(x) + cos(x) = -3`. It may be the difference.
+  /// - Any other in sin and cos, up to degree 16, such as
+  /// `sin(2*x) - cos(x) + 1 = 0`: `half_angle_identity`, which writes it with
+  /// `tan((1/2)*x)`, and `clear_denominators`. That tangent has no value where
+  /// `x` is pi, so `check_half_turn` ends in `x = pi + 2*k*pi` when it is a
+  /// solution, or in `x != pi + 2*k*pi`.
+  /// - tan with sin or cos, such as `tan(x) = 2*sin(x)`: `tangent_identity`, to
+  /// `sin(x)/cos(x) = 2*sin(x)`, and `clear_denominators`. The
+  /// `domain_restriction` is `cos(x) != 0`.
+  /// - sec, csc and cot: `reciprocal_identity`, from `csc(x) = 2` to
+  /// `sin(x)**(-1) = 2`.
+  ///
+  /// Sin, cos and tan may also be inside a root, an absolute value, an exponent or
+  /// a logarithm. `root_domain` lists what the roots need, such as `sin(x) >= 0`,
+  /// and `domain_restriction` what the logarithms do, such as `sin(x) > 0`. Then:
+  /// - When every `x` is in the same one, as in `sin(x) - sqrt(sin(x)) = 0` or
+  /// `4**sin(x) - 3*2**sin(x) + 2 = 0`: `substitution`, of `u` for it, and
+  /// `undo_substitution`. It is undone with `raise_both_sides`, from
+  /// `sqrt(sin(x)) = 1/2` to `sin(x) = 1/4`, with the power in `operand`;
+  /// `remove_absolute_value`, from `abs(sin(x)) = 1/2` to
+  /// `sin(x) = 1/2, sin(x) = -1/2`; `equate_exponents`; or `remove_logarithms`.
+  /// - Any other root or absolute value, up to 4: `isolate_root`, from
+  /// `sqrt(sin(x)) + cos(x) = 1` to `sqrt(sin(x)) = 1 - cos(x)`, and
+  /// `raise_both_sides` or `remove_absolute_value`.
+  /// - A sum of logarithms: `remove_logarithms`, from
+  /// `log(sin(x)) - log(cos(x)) = 0` to `sin(x) = cos(x)`.
+  /// - Powers of two bases: `logarithm_both_sides`, from `2**sin(x) = 3**cos(x)` to
+  /// `log(2)*sin(x) = log(3)*cos(x)`; or `equate_exponents`, of only one.
+  /// - `check_solutions` drops the families that do not solve the equation as it
+  /// was typed, which these steps can add. It is left out when all of them do.
+  /// After `domain_restriction` or `root_domain`, it drops the ones where
+  /// something that cancels is not defined, as `sqrt(cos(x))` in
+  /// `sin(x) + sqrt(cos(x)) - sqrt(cos(x)) = 1/2`.
+  /// - Any other in which `x` is only inside sin, cos and tan, such as
+  /// `exp(sin(x)) = 2 - sin(x)`: one step, `numeric_search`, with the solutions
+  /// found over one period, as math_sdk_solve_numeric does.
+  ///
+  /// A `value` is a decimal, such as `0.972029621539945` for
+  /// `sin(x)**3 = cos(x)`, when it comes from `numeric_search` or from a root that
+  /// needs the formulas for degree 3 or 4, or that has none. It is computed in
+  /// double precision, so its last digit can be off.
+  ///
+  /// `sin(x) = 2` is `[]`. These are MATHSDK_STATUS_NOT_IMPLEMENTED: `x` outside
+  /// sin, cos and tan, as in `sin(x) = x`; an equation that every value solves,
+  /// such as `sin(x)**2 + cos(x)**2 = 1`, or every one of an interval, such as
+  /// `abs(sin(x)) = sin(x)`; and one that may have infinitely many solutions in
+  /// one period, such as `sin(tan(x)) = 0`. The steps
   /// rewrite even powers (`pythagorean_identity`), substitute `u = cos(x)`
   /// (`substitution`) and solve for `u`, drop the values outside [-1, 1]
   /// (`discard_roots`), write the general solution of each
   /// (`general_solution`, with `data.reference_angle`), solve it for the
   /// variable (`solve_for_variable`), and reduce the families to [0, period)
-  /// and merge them (`simplify_families`).
+  /// and merge the ones evenly spaced (`simplify_families`): `cos(4*x) = cos(3*x)`
+  /// is `x = (2/7)*k*pi`.
   MathSdkStatus math_sdk_solve_trigonometric(
     ffi.Pointer<ffi.Char> equation,
     ffi.Pointer<ffi.Char> variable,
@@ -1408,6 +2392,139 @@ class MathSdkBindings {
       >('math_sdk_solve_trigonometric_steps');
   late final _math_sdk_solve_trigonometric_steps =
       _math_sdk_solve_trigonometric_stepsPtr
+          .asFunction<
+            int Function(
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            )
+          >();
+
+  /// Solves an equation with letters other than the variable, for any real values
+  /// of them, and writes to `out_result` a JSON array with each real solution and
+  /// what it needs of the letters: `sqrt(x) = a` gives
+  /// `[{"value":"a**2","conditions":["a >= 0"]}]`.
+  ///
+  /// A solution is one when all of its `conditions` hold, and always when there
+  /// are none; for values of the letters that meet no condition the equation has
+  /// no real solution. A condition is `lhs >= rhs`, or the same with `>`, `<=`,
+  /// `<`, `=` or `!=`. The ones on a single letter are solved, `a >= -1/4`; the
+  /// rest are given as an expression compared with 0, `-4*a*c + b**2 >= 0`.
+  ///
+  /// The values of the letters where the general formula does not hold come
+  /// last: `a*x**2 + 2*x = 1` has `1/2` for `a = 0`. When the value is the
+  /// variable itself, every x that meets the conditions is a solution: `a*x = a`
+  /// gives `1` for `a != 0` and `x` for `a = 0`.
+  ///
+  /// A solution that repeats has a `period` as well, and stands for
+  /// `value + k*period` with any integer k: `sin(x) = a` gives `asin(a)` and
+  /// `pi - asin(a)`, both with the period `2*pi`, for `a >= -1` and `a <= 1`.
+  ///
+  /// The solutions of a polynomial of degree 4 repeat a number many times, so it
+  /// has a name, `m`, or the next of `n`, `w` and `z` that the equation does not
+  /// use, and `where` says what it is: `x**4 - x = a**2` gives
+  /// `{"value":"(1/2)*sqrt(m) + (1/2)*sqrt(-m + 2*m**(-1/2))","conditions":[],
+  /// "where":{"m":"..."}}`. The conditions may have it too.
+  ///
+  /// The letters may be in polynomials up to degree 4, or that factor or reduce
+  /// to them, and inside roots, absolute values, exponentials, logarithms and
+  /// trigonometric functions. The unknown may also be next to its own exponential
+  /// or logarithm, as in `x*exp(x) = a`: the values are written with
+  /// `lambertw(a)`, the w >= -1 with `w*exp(w) = a`, and `lambertw(a, -1)`, the
+  /// w <= -1, which `math_sdk_evaluate_digits` can evaluate.
+  ///
+  /// A decimal is read as the fraction that was typed. A polynomial of degree 5 or
+  /// more that does not factor, `x**5 - x = a`, a mix without a formula,
+  /// `sqrt(x) + sin(x) = a`, and a solution too long to be read are
+  /// MATHSDK_STATUS_NOT_IMPLEMENTED. Once every letter has a value,
+  /// `math_sdk_solve_numeric` finds their solutions in an interval, and
+  /// `math_sdk_solve` all the ones of a mix.
+  ///
+  /// The steps have the rules of `math_sdk_solve` and
+  /// `math_sdk_solve_trigonometric`, and `sign_condition` (`sqrt(x) = a` ->
+  /// `a >= 0`), `range_condition` (`sin(x) = a` -> `a >= -1, a <= 1`),
+  /// `special_case` (the equation with the value of a letter that is in
+  /// `operand`), `nth_root_both_sides` (`(x - a)**3 = b` -> `x - a = b**(1/3)`),
+  /// `equal_angles` (`cos(2*x) = cos(a + x)` ->
+  /// `a + x = 2*x + 2*k*pi, a + x = -2*x + 2*k*pi`),
+  /// `cubic_formula` (after `identify_coefficients` with the `p` and `q` of
+  /// `x**3 + p*x + q = 0`), `resolvent_cubic` (after `identify_coefficients` with
+  /// the `p`, `q` and `r` of `x**4 + p*x**2 + q*x + r = 0`, the equation of `m`,
+  /// which `cubic_formula` solves as `m = ... if a > 0, m = ... if a < 0`),
+  /// `repeated_solution` (the ones of degree 4 where two or three are the same),
+  /// `isolate_logarithm` (`x + log(x) = a` ->
+  /// `log(x) = a - x`), `lambert_form` (`exp(x) = a*x` ->
+  /// `(-x)*exp(-x) = -1/a`), `lambert_w` (`x*exp(x) = a` -> `x = lambertw(a),
+  /// x = lambertw(a, -1)`) and `parameter_conditions` (`x = a**2` ->
+  /// `x = a**2 if a >= 0`, with ` and ` between two conditions). A name that the
+  /// steps bring in is never one of the letters: the integer `k` is `n` in
+  /// `cos(x) = k`.
+  MathSdkStatus math_sdk_solve_parametric(
+    ffi.Pointer<ffi.Char> equation,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_solve_parametric(equation, variable, out_result, out_error),
+    );
+  }
+
+  late final _math_sdk_solve_parametricPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_solve_parametric');
+  late final _math_sdk_solve_parametric = _math_sdk_solve_parametricPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
+  MathSdkStatus math_sdk_solve_parametric_steps(
+    ffi.Pointer<ffi.Char> equation,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_solve_parametric_steps(
+        equation,
+        variable,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_solve_parametric_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_solve_parametric_steps');
+  late final _math_sdk_solve_parametric_steps =
+      _math_sdk_solve_parametric_stepsPtr
           .asFunction<
             int Function(
               ffi.Pointer<ffi.Char>,

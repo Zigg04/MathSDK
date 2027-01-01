@@ -2,16 +2,22 @@
 
 #include <algorithm>
 #include <cctype>
+#include <map>
 #include <memory>
+#include <set>
 #include <stdexcept>
 
 #include <symengine/add.h>
 #include <symengine/constants.h>
+#include <symengine/eval_double.h>
 #include <symengine/integer.h>
 #include <symengine/mul.h>
 #include <symengine/ntheory.h>
 #include <symengine/parser.h>
 #include <symengine/rational.h>
+#include <symengine/subs.h>
+#include <symengine/symengine_exception.h>
+#include <symengine/visitor.h>
 
 namespace mathsdk
 {
@@ -46,6 +52,22 @@ NodePtr make(Kind kind, NodePtr left, NodePtr right)
     return node;
 }
 
+constexpr const char *implicit_product = " ";
+
+bool is_digit(const std::string &text, std::size_t i)
+{
+    return i < text.size() && std::isdigit(static_cast<unsigned char>(text[i]));
+}
+
+bool is_letter(const std::string &text, std::size_t i)
+{
+    if (i >= text.size()) {
+        return false;
+    }
+    const auto c = static_cast<unsigned char>(text[i]);
+    return std::isalpha(c) || c == '_' || c >= 0x80;
+}
+
 std::vector<std::string> tokenize(const std::string &input)
 {
     std::vector<std::string> tokens;
@@ -54,23 +76,33 @@ std::vector<std::string> tokenize(const std::string &input)
         const auto c = static_cast<unsigned char>(input[i]);
         if (std::isspace(c)) {
             ++i;
-        } else if (std::isdigit(c) || c == '.') {
+        } else if (is_digit(input, i) || c == '.') {
             const auto start = i;
-            while (i < input.size()
-                   && (std::isdigit(static_cast<unsigned char>(input[i])) || input[i] == '.')) {
+            while (is_digit(input, i) || input.compare(i, 1, ".") == 0) {
                 ++i;
             }
+            if (input.compare(i, 1, "e") == 0 || input.compare(i, 1, "E") == 0) {
+                const auto exponent = i + (input.compare(i + 1, 1, "+") == 0 || input.compare(i + 1, 1, "-") == 0 ? 2 : 1);
+                for (i = is_digit(input, exponent) ? exponent : i; is_digit(input, i);) {
+                    ++i;
+                }
+            }
             tokens.push_back(input.substr(start, i - start));
-        } else if (std::isalpha(c) || c == '_') {
+            if (is_letter(input, i)) {
+                tokens.emplace_back(implicit_product);
+            }
+        } else if (is_letter(input, i)) {
             const auto start = i;
-            while (i < input.size()
-                   && (std::isalnum(static_cast<unsigned char>(input[i])) || input[i] == '_')) {
+            while (is_letter(input, i) || is_digit(input, i)) {
                 ++i;
             }
             tokens.push_back(input.substr(start, i - start));
         } else if (input.compare(i, 2, "**") == 0) {
             tokens.emplace_back("**");
             i += 2;
+        } else if (c == '@') {
+            tokens.emplace_back("**");
+            ++i;
         } else if (std::string("+-*/^(),").find(input[i]) != std::string::npos) {
             tokens.emplace_back(1, input[i]);
             ++i;
@@ -157,6 +189,11 @@ private:
     NodePtr power()
     {
         auto base = primary();
+        // 2x**3 is 2*x**3, and 1/2x is 1/(2*x).
+        if (at(implicit_product)) {
+            next();
+            return make(Kind::Multiply, std::move(base), power());
+        }
         if (at("**") || at("^")) {
             next();
             return make(Kind::Power, std::move(base), unary());
@@ -172,11 +209,10 @@ private:
             expect(")");
             return node;
         }
-        const auto first = static_cast<unsigned char>(token[0]);
-        if (std::isdigit(first) || token[0] == '.') {
+        if (is_digit(token, 0) || token[0] == '.') {
             return make(Kind::Number, token);
         }
-        if (!std::isalpha(first) && token[0] != '_') {
+        if (!is_letter(token, 0)) {
             throw std::runtime_error("unexpected token");
         }
         if (!at("(")) {
@@ -192,6 +228,9 @@ private:
             }
         }
         expect(")");
+        if (token == "pow" && call->args.size() == 2) {
+            return make(Kind::Power, std::move(call->args[0]), std::move(call->args[1]));
+        }
         return call;
     }
 };
@@ -687,22 +726,115 @@ std::string text_of(const Node &node)
         op = "**";
         break;
     }
-    return "(" + text_of(*node.args[0]) + op + text_of(*node.args[1]) + ")";
+    const auto is_sum = [](const Node &each) { return each.kind == Kind::Add || each.kind == Kind::Subtract; };
+    const auto is_product = [](const Node &each) { return each.kind == Kind::Multiply || each.kind == Kind::Divide; };
+    auto left = text_of(*node.args[0]);
+    if ((is_sum(node) && is_sum(*node.args[0])) || (is_product(node) && is_product(*node.args[0]))) {
+        left = left.substr(1, left.size() - 2);
+    }
+    return "(" + left + op + text_of(*node.args[1]) + ")";
 }
 
-void collect_denominators(const Node &node, std::vector<Expr> &out)
+void collect_call_domain(const Node &call, TypedDomain &domain)
 {
-    if (node.kind == Kind::Divide) {
-        out.push_back(parse(text_of(*node.args[1])));
-    } else if (node.kind == Kind::Power) {
-        const auto exponent = parse(text_of(*node.args[1]));
-        if (SymEngine::is_a_Number(*exponent)
-            && SymEngine::down_cast<const SymEngine::Number &>(*exponent).is_negative()) {
-            out.push_back(parse(text_of(*node.args[0])));
+    using Part = std::vector<Expr> TypedDomain::*;
+    constexpr Part radicands = &TypedDomain::radicands;
+    constexpr Part logarithms = &TypedDomain::logarithms;
+    constexpr Part poles = &TypedDomain::poles;
+    constexpr Part others = &TypedDomain::others;
+    static const std::multimap<std::pair<std::string, std::size_t>, std::pair<Part, const char *>> needs{
+        {{"sqrt", 1}, {radicands, "u"}},
+        {{"log", 1}, {logarithms, "u"}},
+        {{"ln", 1}, {logarithms, "u"}},
+        {{"log", 2}, {logarithms, "u"}},
+        {{"log", 2}, {logarithms, "v"}},
+        {{"log", 2}, {poles, "v - 1"}},
+        {{"asin", 1}, {radicands, "1 - u**2"}},
+        {{"acos", 1}, {radicands, "1 - u**2"}},
+        {{"asec", 1}, {radicands, "u**2 - 1"}},
+        {{"acsc", 1}, {radicands, "u**2 - 1"}},
+        {{"acosh", 1}, {radicands, "u - 1"}},
+        {{"atanh", 1}, {logarithms, "1 - u**2"}},
+        {{"acoth", 1}, {logarithms, "u**2 - 1"}},
+        {{"asech", 1}, {logarithms, "u"}},
+        {{"asech", 1}, {radicands, "1 - u"}},
+        {{"acsch", 1}, {poles, "u"}},
+        {{"tan", 1}, {poles, "cos(u)"}},
+        {{"sec", 1}, {poles, "cos(u)"}},
+        {{"cot", 1}, {poles, "sin(u)"}},
+        {{"csc", 1}, {poles, "sin(u)"}},
+        {{"coth", 1}, {poles, "u"}},
+        {{"csch", 1}, {poles, "u"}},
+        {{"factorial", 1}, {radicands, "u"}},
+        // 0 only for 0, -1, -2...
+        {{"gamma", 1}, {others, "abs(u) + u + abs(sin(pi*u))"}},
+        {{"loggamma", 1}, {logarithms, "u"}},
+        {{"atan2", 2}, {others, "abs(u) + abs(v)"}},
+        {{"lambertw", 1}, {radicands, "u + exp(-1)"}},
+        {{"lambertw", 2}, {radicands, "u + exp(-1)"}},
+        {{"lambertw", 2}, {logarithms, "-u"}},
+    };
+    static const std::set<std::string> anywhere{
+        "sin", "cos", "atan", "acot", "sinh", "cosh", "tanh", "sech", "asinh", "exp", "erf", "erfc",
+        "abs", "sign", "floor", "ceiling", "max", "min",
+    };
+    const auto name = call.text.compare(0, 3, "arc") == 0 ? "a" + call.text.substr(3) : call.text;
+    const auto [first, last] = needs.equal_range({name, call.args.size()});
+    if (first == last && anywhere.count(name) == 0) {
+        domain.unknown.push_back(parse(text_of(call)));
+    }
+    for (auto need = first; need != last; ++need) {
+        SymEngine::map_basic_basic arguments{{SymEngine::symbol("u"), parse(text_of(*call.args.front()))}};
+        arguments[SymEngine::symbol("v")] = parse(text_of(*call.args.back()));
+        const auto &[part, condition] = need->second;
+        (domain.*part).push_back(SymEngine::subs(parse(condition), arguments));
+        if (part == radicands || part == logarithms) {
+            domain.real.push_back((domain.*part).back());
         }
     }
+}
+
+void collect_power_domain(const Node &power, const Expr &exponent, TypedDomain &domain)
+{
+    const auto base = parse(text_of(*power.args[0]));
+    const auto letters = SymEngine::free_symbols(*parse(text_of(power)));
+    if (letters.size() != 1 || (SymEngine::free_symbols(*base).empty() && SymEngine::eval_double(*base) > 0)) {
+        return;
+    }
+    const bool is_constant = SymEngine::free_symbols(*exponent).empty();
+    if (is_constant) {
+        (SymEngine::eval_double(*exponent) < 0 ? domain.logarithms : domain.radicands).push_back(base);
+    } else {
+        domain.others.push_back(parse("1/" + text_of(power)));
+    }
+    domain.real.push_back(base);
+}
+
+void collect_domain(const Node &node, TypedDomain &domain)
+{
+    if (node.kind == Kind::Divide) {
+        domain.denominators.push_back(parse(text_of(*node.args[1])));
+    } else if (node.kind == Kind::Power) {
+        const auto exponent = typed_exponent(parse(text_of(*node.args[1])));
+        if (SymEngine::is_a_Number(*exponent)
+            && SymEngine::down_cast<const SymEngine::Number &>(*exponent).is_negative()) {
+            domain.denominators.push_back(parse(text_of(*node.args[0])));
+        }
+        if (SymEngine::is_a<SymEngine::Rational>(*exponent)) {
+            domain.real.push_back(parse(text_of(*node.args[0])));
+            const auto index = SymEngine::down_cast<const SymEngine::Rational &>(*exponent).get_den();
+            if (index->as_integer_class() % 2 == 0) {
+                domain.radicands.push_back(domain.real.back());
+            }
+        }
+        if (!SymEngine::is_a_Number(*exponent)) {
+            collect_power_domain(node, exponent, domain);
+        }
+    } else if (node.kind == Kind::Call) {
+        collect_call_domain(node, domain);
+    }
     for (const auto &arg : node.args) {
-        collect_denominators(*arg, out);
+        collect_domain(*arg, domain);
     }
 }
 
@@ -722,22 +854,57 @@ void trace_evaluation(
     }
 }
 
+static TypedDomain domain_as_typed(const std::string &text)
+{
+    check_nesting(text);
+    TypedDomain domain;
+    const auto equals = text.find('=');
+    try {
+        collect_domain(*Parser(tokenize(text.substr(0, equals))).parse(), domain);
+        if (equals != std::string::npos) {
+            collect_domain(*Parser(tokenize(text.substr(equals + 1))).parse(), domain);
+        }
+    } catch (const std::runtime_error &error) {
+        throw SymEngine::NotImplementedError(std::string("the domain cannot be read: ") + error.what());
+    }
+    return domain;
+}
+
 // SymEngine cancels while parsing, so `x**2/x` reaches every operation as
-// `x`; the typed text still has the denominator. Text this parser cannot
-// read yields none, and only the parsed form's denominators remain.
+// `x`; the typed text still has the denominator.
+TypedDomain typed_domain(const std::string &text, const std::vector<Var> &unknowns)
+{
+    auto domain = domain_as_typed(text);
+    for (const auto &call : domain.unknown) {
+        for (const auto &x : unknowns) {
+            if (SymEngine::has_symbol(*call, *x)) {
+                throw SymEngine::NotImplementedError("it is not known where " + str(call) + " has a value");
+            }
+        }
+    }
+    return domain;
+}
+
+TypedDomain typed_domain_without_letters(const std::string &text, const std::vector<Var> &unknowns)
+{
+    const auto domain = typed_domain(text, unknowns);
+    for (const auto *part : {&domain.denominators, &domain.radicands, &domain.logarithms, &domain.poles, &domain.others}) {
+        for (const auto &each : *part) {
+            const auto symbols = SymEngine::free_symbols(*each);
+            const auto known = std::count_if(unknowns.begin(), unknowns.end(), [&](const auto &x) {
+                return SymEngine::has_symbol(*each, *x);
+            });
+            if (known > 0 && static_cast<std::size_t>(known) < symbols.size()) {
+                throw SymEngine::NotImplementedError("where " + str(each) + " has a value depends on its letters");
+            }
+        }
+    }
+    return domain;
+}
+
 std::vector<Expr> typed_denominators(const std::string &text)
 {
-    std::vector<Expr> denominators;
-    try {
-        const auto equals = text.find('=');
-        collect_denominators(*Parser(tokenize(text.substr(0, equals))).parse(), denominators);
-        if (equals != std::string::npos) {
-            collect_denominators(*Parser(tokenize(text.substr(equals + 1))).parse(), denominators);
-        }
-    } catch (const std::exception &) {
-        denominators.clear();
-    }
-    return denominators;
+    return domain_as_typed(text).denominators;
 }
 
 } // namespace mathsdk
