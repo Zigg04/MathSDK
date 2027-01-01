@@ -377,18 +377,17 @@ class MathSdkBindings {
           )
         >
       >('math_sdk_implicit_derivative');
-  late final _math_sdk_implicit_derivative =
-      _math_sdk_implicit_derivativePtr
-          .asFunction<
-            int Function(
-              ffi.Pointer<ffi.Char>,
-              ffi.Pointer<ffi.Char>,
-              ffi.Pointer<ffi.Char>,
-              int,
-              ffi.Pointer<ffi.Pointer<ffi.Char>>,
-              ffi.Pointer<ffi.Pointer<ffi.Char>>,
-            )
-          >();
+  late final _math_sdk_implicit_derivative = _math_sdk_implicit_derivativePtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          int,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
 
   MathSdkStatus math_sdk_implicit_derivative_steps(
     ffi.Pointer<ffi.Char> equation,
@@ -2690,17 +2689,16 @@ class MathSdkBindings {
           )
         >
       >('math_sdk_divide_polynomials');
-  late final _math_sdk_divide_polynomials =
-      _math_sdk_divide_polynomialsPtr
-          .asFunction<
-            int Function(
-              ffi.Pointer<ffi.Char>,
-              ffi.Pointer<ffi.Char>,
-              ffi.Pointer<ffi.Char>,
-              ffi.Pointer<ffi.Pointer<ffi.Char>>,
-              ffi.Pointer<ffi.Pointer<ffi.Char>>,
-            )
-          >();
+  late final _math_sdk_divide_polynomials = _math_sdk_divide_polynomialsPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
 
   MathSdkStatus math_sdk_divide_polynomials_steps(
     ffi.Pointer<ffi.Char> dividend,

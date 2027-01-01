@@ -746,12 +746,8 @@ final class MathSdk {
   String study({required String expression, required String variable}) =>
       _withResult(
         [expression, variable],
-        (args, resultOut, errorOut) => _bindings.math_sdk_study(
-          args[0],
-          args[1],
-          resultOut,
-          errorOut,
-        ),
+        (args, resultOut, errorOut) =>
+            _bindings.math_sdk_study(args[0], args[1], resultOut, errorOut),
       );
 
   /// Finds the eigenvalues and eigenvectors of a square [matrix] with rational
@@ -802,10 +798,7 @@ final class MathSdk {
     ),
   );
 
-  String solveParametric({
-    required String equation,
-    required String variable,
-  }) {
+  String solveParametric({required String equation, required String variable}) {
     final nativeEquation = equation.toNativeChar();
     final nativeVariable = variable.toNativeChar();
     final resultOut = calloc<Pointer<Char>>();

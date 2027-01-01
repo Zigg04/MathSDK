@@ -844,7 +844,8 @@ extension MathSdkTyped on MathSdk {
   MathFunctionStudy studyFunction({
     required String expression,
     String variable = 'x',
-  }) => _decodeStudy(study(expression: expression, variable: variable), 'study');
+  }) =>
+      _decodeStudy(study(expression: expression, variable: variable), 'study');
 
   (MathFunctionStudy study, List<MathStep> steps) studyFunctionWithSteps({
     required String expression,
@@ -1484,10 +1485,7 @@ MathStepData _decodeColumns(
       },
   ].nonNulls;
   if (additions.length == columns.length) {
-    return MathColumnAddition(
-      List.unmodifiable(additions),
-      decimals: decimals,
-    );
+    return MathColumnAddition(List.unmodifiable(additions), decimals: decimals);
   }
   final subtractions = [
     for (final column in columns)
@@ -1567,7 +1565,12 @@ List<({int prime, int exponent})> _decodePrimeFactors(String raw, String call) {
   _ => throw _parseError(call, 'a quotient and a remainder', raw),
 };
 
-T _named<T extends Enum>(List<T> values, String name, String call, String raw) =>
+T _named<T extends Enum>(
+  List<T> values,
+  String name,
+  String call,
+  String raw,
+) =>
     values.asNameMap()[name] ??
     (throw _parseError(call, 'one of $values', raw));
 
@@ -1624,8 +1627,7 @@ MathFunctionStudy _decodeStudy(String raw, String call) {
   final discontinuities = list('discontinuities');
   final asymptotes = list('asymptotes');
   return MathFunctionStudy(
-    domain:
-        intervals('domain') ?? (throw _parseError(call, 'a domain', raw)),
+    domain: intervals('domain') ?? (throw _parseError(call, 'a domain', raw)),
     period: json['period'] as String?,
     symmetry: switch (json['symmetry']) {
       final String name => _named(MathSymmetry.values, name, call, raw),
@@ -1800,7 +1802,10 @@ List<MathParametricRoot> _decodeParametricRoots(String raw, String call) {
   return [
     for (final root in decoded)
       switch (root) {
-        {'value': final String value, 'conditions': final List<dynamic> conditions}
+        {
+          'value': final String value,
+          'conditions': final List<dynamic> conditions,
+        }
             when root['period'] is String? &&
                 root['where'] is Map<String, Object?>? &&
                 conditions.every((condition) => condition is String) =>
@@ -1809,7 +1814,8 @@ List<MathParametricRoot> _decodeParametricRoots(String raw, String call) {
             period: root['period'] as String?,
             conditions: conditions.cast<String>(),
             where: {
-              ...?(root['where'] as Map<String, Object?>?)?.cast<String, String>(),
+              ...?(root['where'] as Map<String, Object?>?)
+                  ?.cast<String, String>(),
             },
           ),
         _ => throw _parseError(call, 'roots with conditions', raw),
