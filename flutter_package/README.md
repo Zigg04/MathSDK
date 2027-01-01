@@ -3,10 +3,13 @@
 [![pub package](https://img.shields.io/pub/v/mathsdk.svg)](https://pub.dev/packages/mathsdk)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Zigg04/MathSDK/blob/main/LICENSE)
 
-A native symbolic math engine (SymEngine-backed) exposed to Flutter via
-`dart:ffi`. Exact evaluation, substitution, derivatives, equation solving,
-limits, integrals, series, matrices, and separable ODEs — each with a
-step-by-step trace of how the result was reached.
+**MathSDK** — A native mathematical engine for symbolic computation, numerical
+analysis and structured mathematical reasoning.
+
+This package exposes it to Flutter via `dart:ffi`: equations, inequalities,
+systems, derivatives, limits, integrals, series, matrices, differential equations
+and the study of a function, with a step-by-step trace of how each result was
+reached.
 
 This is the Flutter binding for [MathSDK](https://github.com/Zigg04/MathSDK)
 — the C ABI itself, its design constraints, and its evolution rules are
@@ -17,11 +20,15 @@ native library supports; it only makes the ABI callable from Dart.
 
 - **Exact results.** Values come back as strings, so `3/2` and `x + 1` stay
   exact instead of turning into a `double`.
-- **Calculus and algebra.** Evaluation, substitution, numeric evaluation,
-  derivatives, limits, integrals, series, single-variable equations, linear
-  systems, nonlinear systems of two equations, matrix operations, separable
-  ODEs, and equivalence of two expressions.
-- **Step-by-step traces.** Every operation can also return the `MathStep`s
+- **Algebra.** Equations, also trigonometric and with letters, inequalities,
+  linear systems, nonlinear systems of two equations, matrices, eigenvalues and
+  eigenvectors, polynomial division, and equivalence of two expressions.
+- **Calculus.** Derivatives, also implicit, limits, integrals, series and their
+  convergence, separable differential equations, and the study of a function:
+  domain, asymptotes, maxima and minima, concavity and inflections.
+- **Numbers and graphs.** Roots in an interval, definite integrals with the digits
+  that are proven right, and points of a curve ready to draw.
+- **Step-by-step traces.** Every symbolic operation can also return the `MathStep`s
   that led to its result, each with `before`, `after`, and `rule`.
 - **Typed results.** Roots as a `List`, systems as a `Map`, matrices with
   indexed entries, equivalence as a record.
@@ -162,7 +169,7 @@ rules.map((step) => step.rule);
 // (power_rule, constant_multiple, constant_multiple, chain_rule, sum_rule)
 ```
 
-Every operation has a step-by-step variant: `evaluateWithSteps`,
+Every symbolic operation has a step-by-step variant: `evaluateWithSteps`,
 `substituteWithSteps`, `derivativeWithSteps`, `implicitDerivativeWithSteps`,
 `solveRootsWithSteps`,
 `solveSystemWithSteps`, `solveNonlinearSystemPairsWithSteps`,
@@ -301,6 +308,9 @@ native sources are present and Gradle compiles them from source instead, so
 local native changes are picked up.
 
 ## Coverage and known limitations
+
+[COVERAGE.md](https://github.com/Zigg04/MathSDK/blob/main/docs/COVERAGE.md) lists
+what is solved and what is not yet, by kind of problem.
 
 Every function documents its exact coverage and ceiling in
 [`math_sdk.h`](https://github.com/Zigg04/MathSDK/blob/main/native/include/mathsdk/math_sdk.h)

@@ -3,29 +3,41 @@
 [![pub package](https://img.shields.io/pub/v/mathsdk.svg)](https://pub.dev/packages/mathsdk)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-MathSDK is a native, embeddable mathematical engine. SymEngine is the primary
+**MathSDK** — A native mathematical engine for symbolic computation, numerical
+analysis and structured mathematical reasoning.
+
+It is written in C++ and can be embedded in any app. SymEngine is the primary
 symbolic core. Capabilities not provided by SymEngine are implemented as C++
 modules inside this SDK, without a Python or SymPy runtime fallback.
 
-Every operation can also return the steps that led to its result, as
+Every symbolic operation can also return the steps that led to its result, as
 `{before, after, rule}` records, so an app can show the work and not only the
-answer.
+answer. MathSDK answers only what it can check; the rest is
+`MATHSDK_STATUS_NOT_IMPLEMENTED`.
 
 ## Features
 
 - Exact evaluation of arithmetic, fractions, powers, roots, constants and
   symbolic expressions
-- Substitution and numeric evaluation
-- Derivatives of order 1 to 10, one- or two-sided limits, indefinite and definite
-  integrals, Taylor/Laurent series
-- Single-variable equations, linear systems and nonlinear ones of two equations
-- Long division of polynomials
-- Determinant, inverse, transpose, addition and multiplication of dense
-  matrices
-- Separable first-order ODEs
+- Substitution and numeric evaluation, up to 100 digits
+- Derivatives of order 1 to 10, implicit derivatives, one- or two-sided limits,
+  indefinite and definite integrals, Taylor/Laurent series
+- Definite integrals in decimals, with the digits that are proven right, also
+  without an elementary antiderivative
+- The study of a function: domain, symmetry, discontinuities, asymptotes, where
+  it grows, maxima and minima, concavity and inflections
+- Single-variable equations, also trigonometric, with letters, and in decimals in
+  an interval; linear systems, and nonlinear ones of two equations
+- Inequalities, also those that repeat, such as `sin(x) > 1/2`
+- Convergence of series, with the test that decides
+- Separable first-order differential equations, with an initial condition
+- Determinant, inverse, transpose, addition and multiplication of matrices,
+  Gauss-Jordan elimination, eigenvalues and eigenvectors
+- Long division of polynomials and prime factors
+- Points of a curve, ready to draw
 - Equivalence of two expressions, including the values where only one of them
   is defined
-- A step-by-step trace for every operation
+- A step-by-step trace for every symbolic operation
 - A stable, exception-free C ABI that any language with a C FFI can call
 
 ## Quick start (Flutter)
@@ -96,7 +108,7 @@ opened through the platform's own dynamic-library APIs (e.g. Dart's
 | `math_sdk_solve_trigonometric` | General solution of an equation in one of `sin`, `cos` or `tan` of `a*x + b`, or that reduces to one, such as `sin(2*x) = cos(x)` or `sqrt(sin(x)) + cos(x) = 1`, as families `value + k*period`. |
 | `math_sdk_solve_linear_system` | Linear systems; with rational coefficients, also those without a unique solution, by Gauss-Jordan elimination (each free variable maps to itself; an inconsistent system is `MATHSDK_STATUS_DOMAIN_ERROR`). |
 | `math_sdk_solve_nonlinear_system` | Real solutions of two equations in two variables that do not have to be linear, such as `x**2 + y**2 = 25; x*y = 12`, by elimination or substitution, as a JSON array of pairs. |
-| `math_sdk_limit` | Limit of an expression at a point, one- or two-sided, or at an infinity, by series expansion and by comparing how fast each part grows. |
+| `math_sdk_limit` | Limit of an expression at a point, one- or two-sided, or at an infinity. |
 | `math_sdk_integral` | Indefinite or definite integral over a fixed rule table (powers, exp/log, trigonometric, hyperbolic and inverse functions, roots of quadratics, substitution, integration by parts, polynomial division, partial fractions; absolute values between bounds), verified by differentiating the result back. A definite value is also checked by numerical integration. Bounds may be `oo` or `-oo`; an integral that diverges or runs where the integrand is not real is `MATHSDK_STATUS_DOMAIN_ERROR`, and its `_steps` variant explains why it diverges. |
 | `math_sdk_integral_numeric` | A definite integral in decimals, also without an elementary antiderivative, such as that of `exp(-x**2)`, with the number of digits that are proven right. |
 | `math_sdk_evaluate_integrals` | An expression with definite integrals in decimals, such as `Integral(exp(-x**2), x, 0, 1) + 1`, with the number of digits that are proven right. |
@@ -180,7 +192,7 @@ python native\tests\check_coverage.py
 python native\tests\compare_mpmath.py --case solve "x**2/x = 0" x
 ```
 
-It asks for about 700 random answers and checks each one numerically, without
+It asks for about 1,200 random answers and checks each one numerically, without
 MathSDK: that every solution solves the equation as it was typed and that none
 is missing. It takes about a minute and exits with 1 when an answer is false,
 misses a solution, crashes or hangs. `unsolved` counts
@@ -208,7 +220,9 @@ $abi = 'arm64-v8a'
 | Target | Native library | Consumed end-to-end |
 | --- | --- | --- |
 | Windows x64 | Pass | Pass (native test suite) |
+| Linux x64 | Pass | Pass (native and Dart test suites, in CI) |
 | Android `arm64-v8a` | Pass | Pass (via `flutter_package`, packaged into a running app) |
+| Android `armeabi-v7a` | Pass | Pass (native test suite, on a phone) |
 | Android `x86_64` | Pass | Pass (via `flutter_package`, packaged into a running app) |
 | iOS device/simulator | Pending macOS/Xcode | Pending |
 
