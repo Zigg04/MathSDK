@@ -255,6 +255,8 @@ if(ANDROID)
   target_link_options(mathsdk PRIVATE "LINKER:-z,max-page-size=16384")
 endif()
 set_target_properties(mathsdk PROPERTIES
+  # With gnu++17, GCC has __float128 and Boost's lambert_w does not compile.
+  CXX_EXTENSIONS OFF
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN YES
 )

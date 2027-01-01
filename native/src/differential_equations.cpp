@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <regex>
+#include <tuple>
 
 #include <symengine/add.h>
 #include <symengine/derivative.h>

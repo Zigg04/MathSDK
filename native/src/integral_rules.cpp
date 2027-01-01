@@ -1,6 +1,7 @@
 #include "integral_rules.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <numeric>

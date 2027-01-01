@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <exception>
+#include <tuple>
 
 #include <symengine/add.h>
 #include <symengine/derivative.h>

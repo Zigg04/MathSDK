@@ -1,6 +1,7 @@
 #include "steps.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <stdexcept>
 
 #include <symengine/add.h>

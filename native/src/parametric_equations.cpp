@@ -3,8 +3,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <map>
 #include <numeric>
+#include <tuple>
 
 #include <symengine/add.h>
 #include <symengine/constants.h>

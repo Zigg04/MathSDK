@@ -1,8 +1,11 @@
 #include "steps.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <exception>
 #include <functional>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 #include <symengine/add.h>

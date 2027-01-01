@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
+#include <iterator>
 
 #include <symengine/add.h>
 #include <symengine/eval_double.h>

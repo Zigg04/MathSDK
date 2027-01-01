@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <stdexcept>
+#include <tuple>
 
 #include <symengine/add.h>
 #include <symengine/constants.h>

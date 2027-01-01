@@ -1,6 +1,7 @@
 #include "nonlinear_systems.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <map>
 
 #include <symengine/add.h>

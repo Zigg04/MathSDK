@@ -1,6 +1,7 @@
 #include "steps.h"
 
 #include <algorithm>
+#include <exception>
 #include <map>
 #include <stdexcept>
 

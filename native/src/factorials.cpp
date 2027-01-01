@@ -1,5 +1,7 @@
 #include "steps.h"
 
+#include <cstdlib>
+
 #include <symengine/add.h>
 #include <symengine/constants.h>
 #include <symengine/functions.h>
