@@ -436,8 +436,22 @@ RCP<const Basic> with_simpler_sums(const RCP<const Basic> &expr, const RCP<const
     return SymEngine::subs(expr, found);
 }
 
+// The integrals one call has under way, or has given up on. Integration by
+// parts and changes of variable can lead back to one of them.
+struct Search
+{
+    SymEngine::set_basic tried;
+    int integrals = 0;
+    // For the integrand and its terms, and not for the integrals they lead to.
+    IntegralMethod method = IntegralMethod::any;
+    bool is_method_used = false;
+    bool names_variable = false;
+};
+
+thread_local Search search;
+
 // The integral of factor*outer(inner)*inner' from the one of outer(u), whose
-// steps are only written when it takes more than one.
+// steps are only written when it takes more than one or its method was chosen.
 RCP<const Basic> integrate_in_new_variable(
     const char *rule,
     const RCP<const Basic> &expr,
@@ -451,12 +465,14 @@ RCP<const Basic> integrate_in_new_variable(
 )
 {
     StepTrace steps;
+    const bool names_variable = std::exchange(search.names_variable, false);
     const auto antiderivative = integrate(outer, u, trace == nullptr ? nullptr : &steps, depth + 1);
+    search.names_variable = names_variable;
     if (antiderivative.is_null()) {
         return antiderivative;
     }
     std::vector<std::size_t> parts;
-    if (steps.size() > 1) {
+    if (steps.size() > 1 || (names_variable && !steps.empty())) {
         const auto scale = SymEngine::eq(*factor, *SymEngine::one) ? ""
             : SymEngine::eq(*factor, *SymEngine::minus_one)      ? "-"
                                                                  : wrap(str(factor)) + "*";
@@ -1048,15 +1064,109 @@ RCP<const Basic> integrate_by_other_rules(
     return SymEngine::RCP<const Basic>();
 }
 
-// The integrals one call has under way, or has given up on. Integration by
-// parts and changes of variable can lead back to one of them.
-struct Search
+// (2*x + 1)**5 and sin(3*x), with the variable that the table leaves unsaid.
+RCP<const Basic> linear_variable(const RCP<const Basic> &expr, const RCP<const Symbol> &x, StepTrace *trace, int depth)
 {
-    SymEngine::set_basic tried;
-    int integrals = 0;
-};
+    RCP<const Basic> line = SymEngine::one;
+    if (SymEngine::is_a<SymEngine::Pow>(*expr)) {
+        const auto &power = SymEngine::down_cast<const SymEngine::Pow &>(*expr);
+        line = depends_on(power.get_base(), x) ? power.get_base() : power.get_exp();
+        if (SymEngine::is_a_sub<SymEngine::OneArgFunction>(*line)) {
+            line = SymEngine::down_cast<const SymEngine::OneArgFunction &>(*line).get_arg();
+        }
+    } else if (SymEngine::is_a_sub<SymEngine::OneArgFunction>(*expr)) {
+        line = SymEngine::down_cast<const SymEngine::OneArgFunction &>(*expr).get_arg();
+    }
+    const auto inverse_slope = SymEngine::eq(*line, *x) ? SymEngine::RCP<const Basic>() : linear_coefficient_inverse(line, x);
+    if (inverse_slope.is_null()) {
+        return inverse_slope;
+    }
+    const auto u = new_variable(expr);
+    const auto outer = SymEngine::subs(expr, {{line, u}});
+    return depends_on(outer, x) ? SymEngine::RCP<const Basic>()
+                                : integrate_in_new_variable("u_substitution", expr, x, inverse_slope, outer, u, line, trace, depth);
+}
 
-thread_local Search search;
+// x**3, 2**x and sin(x), where a new variable would only be a detour.
+bool is_in_table(const RCP<const Basic> &expr, const RCP<const Symbol> &x)
+{
+    const auto args = expr->get_args();
+    return SymEngine::is_a<SymEngine::Pow>(*expr)
+        ? SymEngine::eq(*args.front(), *x) || SymEngine::eq(*args.back(), *x)
+        : (SymEngine::is_a<SymEngine::Sin>(*expr) || SymEngine::is_a<SymEngine::Cos>(*expr)) && SymEngine::eq(*args.front(), *x);
+}
+
+RCP<const Basic> by_new_variable(const RCP<const Basic> &expr, const RCP<const Symbol> &x, StepTrace *trace, int depth)
+{
+    if (is_in_table(expr, x)) {
+        return SymEngine::RCP<const Basic>();
+    }
+    search.names_variable = true;
+    auto result = SymEngine::is_a<SymEngine::Mul>(*expr) ? substitution(expr, x, trace, depth)
+                                                         : linear_variable(expr, x, trace, depth);
+    const auto u = new_variable(expr);
+    for (const auto &variable : result.is_null() ? new_variables(expr, x, u) : std::vector<NewVariable>{}) {
+        // sin(x)**2 has an identity, and the tangent of half the angle is for fractions.
+        if (SymEngine::is_a<SymEngine::Tan>(*variable.inner) && rewritten_integrand(expr, x)) {
+            continue;
+        }
+        result = integrate_in_new_variable(
+            "u_substitution", expr, x, variable.factor, variable.integrand, u, variable.inner, trace, depth
+        );
+        if (!result.is_null()) {
+            break;
+        }
+    }
+    search.names_variable = false;
+    return result;
+}
+
+// The sum that `rule` writes, integrated term by term.
+RCP<const Basic> as_sum_by(
+    const char *rule,
+    const RCP<const Basic> &expr,
+    const RCP<const Symbol> &x,
+    StepTrace *trace,
+    int depth
+)
+{
+    constexpr std::size_t max_terms = 7;
+    StepTrace steps;
+    const auto sum = as_simpler_sum(expr, x, &steps);
+    if (sum.is_null() || !steps.has(rule)
+        || (SymEngine::is_polynomial(*sum, {x}) && sum->get_args().size() > max_terms)) {
+        return SymEngine::RCP<const Basic>();
+    }
+    if (trace != nullptr) {
+        trace->append(steps);
+    }
+    return integrate(sum, x, trace, depth + 1);
+}
+
+RCP<const Basic> integrate_by_method(
+    IntegralMethod method,
+    const RCP<const Basic> &expr,
+    const RCP<const Symbol> &x,
+    StepTrace *trace,
+    int depth
+)
+{
+    switch (method) {
+    case IntegralMethod::substitution:
+        return by_new_variable(expr, x, trace, depth);
+    case IntegralMethod::by_parts: {
+        const auto formula = integral_formula(expr, x);
+        return formula && std::string(formula->rule) == "cyclic_by_parts" ? integrate_by_formula(expr, x, trace, depth)
+                                                                         : by_parts(expr, x, trace, depth);
+    }
+    case IntegralMethod::partial_fractions:
+        return as_sum_by("partial_fractions", expr, x, trace, depth);
+    case IntegralMethod::expansion:
+        return as_sum_by("expand", expr, x, trace, depth);
+    default:
+        return SymEngine::RCP<const Basic>();
+    }
+}
 
 RCP<const Basic> integrate(
     const RCP<const Basic> &expr,
@@ -1076,6 +1186,21 @@ RCP<const Basic> integrate(
     }();
     if (!depends_on(expr, x) || SymEngine::is_a<SymEngine::Add>(*expr) || has_constant) {
         return integrate_by_basic_rules(expr, x, trace, depth);
+    }
+    if (search.method != IntegralMethod::any) {
+        const auto method = std::exchange(search.method, IntegralMethod::any);
+        const auto start = trace == nullptr ? 0 : trace->size();
+        auto chosen = integrate_by_method(method, expr, x, trace, depth);
+        if (!chosen.is_null()) {
+            search.is_method_used = true;
+        } else {
+            if (trace != nullptr) {
+                trace->truncate(start);
+            }
+            chosen = integrate(expr, x, trace, depth);
+        }
+        search.method = method;
+        return chosen;
     }
     static const auto any_variable = SymEngine::symbol("__mathsdk_any");
     const auto key = SymEngine::subs(expr, {{x, any_variable}});
@@ -1196,13 +1321,15 @@ RCP<const Basic> integrate_by_basic_rules(
 SymEngine::RCP<const SymEngine::Basic> try_integrate(
     const SymEngine::RCP<const SymEngine::Basic> &expr,
     const SymEngine::RCP<const SymEngine::Symbol> &variable,
-    StepTrace *trace
+    StepTrace *trace,
+    IntegralMethod method
 )
 {
     search = Search();
+    search.method = method;
     const auto candidate = integrate(expr, variable, trace, 0);
-    if (candidate.is_null()) {
-        return candidate;
+    if (candidate.is_null() || (method != IntegralMethod::any && !search.is_method_used)) {
+        return SymEngine::RCP<const SymEngine::Basic>();
     }
 
     // SymEngine leaves the derivative of abs unevaluated, and log(abs(u))
@@ -1215,6 +1342,31 @@ SymEngine::RCP<const SymEngine::Basic> try_integrate(
         return SymEngine::RCP<const SymEngine::Basic>();
     }
     return candidate;
+}
+
+SymEngine::RCP<const SymEngine::Basic> constant_between(
+    const SymEngine::RCP<const SymEngine::Basic> &a,
+    const SymEngine::RCP<const SymEngine::Basic> &b,
+    const SymEngine::RCP<const SymEngine::Symbol> &variable
+)
+{
+    const auto difference = SymEngine::expand(SymEngine::sub(a, b));
+    if (!depends_on(difference, variable)) {
+        return difference;
+    }
+    if (equivalent(a, b)) {
+        return SymEngine::zero;
+    }
+    for (const auto point : {0, 1, 2, -1}) {
+        try {
+            const auto value = SymEngine::expand(substitute_real(difference, {{variable, SymEngine::integer(point)}}));
+            if (is_finite_value(value) && agree_numerically(a, SymEngine::add(b, value))) {
+                return value;
+            }
+        } catch (const SymEngine::SymEngineException &) {
+        }
+    }
+    return SymEngine::RCP<const SymEngine::Basic>();
 }
 
 } // namespace mathsdk

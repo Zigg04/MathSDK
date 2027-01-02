@@ -425,7 +425,7 @@ def fixed(node):
         return value
     try:
         return Fraction(mp.nstr(evaluate(node, {}, EXACT), 58))
-    except Undefined as error:
+    except (Undefined, ValueError) as error:
         raise Unreadable from error
 
 
@@ -461,12 +461,48 @@ def fraction_form(node, name):
     return poly_add(poly_mul(n1, d2), poly_mul(n2, d1), sign), poly_mul(d1, d2), z
 
 
+def irrational_roots(sides, name):
+    for node in (node for side in sides for node in ast.walk(side)):
+        is_root = isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow) and not isinstance(node.right, ast.Constant)
+        if (isinstance(node, ast.Call) or is_root) and name in names_of(node):
+            return None
+
+    def value(x):
+        return gap(sides, {name: mp.mpc(x)}, Mode(mp, 1e-40, False))
+
+    def fitted(x):
+        return mp.polyval(coefficients, x)
+
+    points = [mp.mpf(k) / 7 + 3 for k in range(5)]
+    try:
+        matrix = mp.matrix([[x ** k for k in range(4, -1, -1)] for x in points])
+        coefficients = list(mp.lu_solve(matrix, mp.matrix([value(x) for x in points])))
+        if any(abs(fitted(x) - value(x)) > 1e-30 for x in (mp.mpf(5) / 3, mp.mpf(-9) / 4)):
+            return None
+    except (Undefined, Unreadable):
+        return None
+    while coefficients and abs(coefficients[0]) < 1e-35:
+        coefficients.pop(0)
+    if len(coefficients) < 2:
+        return None
+    roots = []
+    for root in mp.polyroots(coefficients, maxsteps=500, extraprec=400):
+        root = tidy(root, Mode(mp, 1e-12, False))
+        try:
+            value(root)
+        except Undefined:
+            continue
+        if not any(same(root, other) for other in roots):
+            roots.append(root)
+    return Survey(roots, [], False)
+
+
 def polynomial_roots(sides, name):
     try:
         n1, d1, z1 = fraction_form(sides[0], name)
         n2, d2, z2 = fraction_form(sides[1], name)
     except Unreadable:
-        return None
+        return irrational_roots(sides, name)
     n, z = poly_add(poly_mul(n1, d2), poly_mul(n2, d1), -1), poly_mul(z1, z2)
     if not z:
         return Survey([], [], False)
@@ -836,12 +872,25 @@ def check_ode_solve(args, text):
             return (GOOD, "") if abs(at[1] - at[0]) < 1e-20 else (FALSE, "it has a value at the initial condition")
         except Undefined:
             return GOOD, ""
+
+    # sqrt(1 - y**2) at y = a needs a <= 1.
+    def letters_at_start():
+        for _ in range(40):
+            env = {letter: mp.mpf(source.uniform(low, 3)) for letter in letters}
+            try:
+                if x0 is not None:
+                    gaps(env, evaluate(parse(x0), env, NEAR), evaluate(parse(y0), env, NEAR), mp.mpf(0))
+                return env
+            except Undefined:
+                pass
+        raise Undefined
+
     found = json.loads(text)
     constant = found["constant"]
     left, right = split(found["implicit"])
     checked = 0
     for _ in range(40):
-        env = {letter: mp.mpf(source.uniform(low, 3)) for letter in letters}
+        env = letters_at_start()
         t, height = mp.mpf(source.uniform(-4, 4)), mp.mpf(source.uniform(-4, 4))
         try:
             rest = gap(sides, {**env, x: t, y: height, "slope": mp.mpf(0)}, PLAIN)
@@ -868,7 +917,7 @@ def check_ode_solve(args, text):
     for solution in found["solutions"]:
         node, held = parse(solution["value"]), 0
         for _ in range(60):
-            env = {letter: mp.mpf(source.uniform(low, 3)) for letter in letters}
+            env = letters_at_start()
             if constant:
                 env[constant] = mp.mpf(source.uniform(-3, 3))
             t = mp.mpf(source.uniform(-4, 4))
@@ -885,12 +934,12 @@ def check_ode_solve(args, text):
         if held < 3:
             return UNCHECKED, "too few points where it is defined"
         if x0 is not None:
-            env = {letter: mp.mpf(source.uniform(0.2, 3)) for letter in letters}
+            env = letters_at_start()
             start = {**env, x: evaluate(parse(x0), env, NEAR)}
             if not same(evaluate(node, start, NEAR), evaluate(parse(y0), env, NEAR), 1e-20):
                 return FALSE, f"{solution['value']} does not go through the initial condition"
     if x0 is not None and not found["constant_solutions"]:
-        env = {letter: mp.mpf(source.uniform(0.2, 3)) for letter in letters}
+        env = letters_at_start()
         start = {**env, x: evaluate(parse(x0), env, NEAR), y: evaluate(parse(y0), env, NEAR)}
         if not same(evaluate(left, start, NEAR), evaluate(right, start, NEAR), 1e-20):
             return FALSE, "the implicit solution does not go through the initial condition"
@@ -1578,11 +1627,215 @@ def check_equivalent(args, text):
     return GOOD, ""
 
 
+# The call without a method that gives the same result.
+def plain_call(function, args):
+    if function == "determinant_method":
+        return "matrix_op", ("determinant", args[0], None)
+    return function.removesuffix("_method"), args[:-1]
+
+
+def with_determinants(text):
+    return re.sub(r"det\(Matrix\((\[\[.*?\]\])\)\)", lambda m: f"({determinant(rows_of(m[1]))})", text)
+
+
+def rows_of(text):
+    return [[rational(entry) for entry in row.elts] for row in parse(text).elts]
+
+
+def same_number(before, after):
+    return check_value(before, {}, after)
+
+
+# It is true when each of the equations has an answer, and no root that is not one.
+def has_these_roots(text, name, answers):
+    reached = set()
+    for equation in text.split(", "):
+        sides = split(equation)
+        here = {i for i, answer in enumerate(answers) if solves(sides, {name: number(answer)}, name, "." in answer)}
+        roots = polynomial_roots(sides, name)
+        if not here or (roots and name in names_of(sides[0]) | names_of(sides[1]) and len(roots.roots) != len(here)):
+            return FALSE, f"{equation} does not have those roots"
+        reached |= here
+    return (GOOD, "") if len(reached) == len(answers) else (FALSE, f"{text} loses a root")
+
+
+def check_solve_step(step, steps, args, result):
+    before, after = step["before"], step["after"]
+    if step["rule"] == "identify_coefficients":
+        a, b, c = (part.partition(" = ")[2] for part in after.split(", "))
+        gap_is = f"({before.partition('=')[0]}) - ({before.partition('=')[2]}) - (({a})*x**2 + ({b})*x + ({c}))"
+        return check_evaluate([gap_is.replace(args[1], "x")], "0")
+    if "=" not in before:
+        kind, reason = same_number(before, "0" if "=" in after else after) if "=" not in after else (GOOD, "")
+        return kind, reason
+    for text in (before, after):
+        kind, reason = has_these_roots(text, args[1], json.loads(result))
+        if kind != GOOD:
+            return kind, reason
+    return GOOD, ""
+
+
+def check_matrix_op_step(step, steps, args, result):
+    before, after = (with_determinants(step[side]) for side in ("before", "after"))
+    if "Matrix" not in after:
+        return same_number(before, after)
+    rows, data = rows_of(after[7:-1]), step["data"]
+    start = rows_of(re.search(r"Matrix\((.*?\]\])\)", step["before"])[1])
+    if step["rule"] == "repeat_columns":
+        expected = [row + row[:data["columns"] - 1] for row in start]
+    else:
+        i, j = data["row"] - 1, data["with"] - 1
+        expected = [list(row) for row in start]
+        if step["rule"] == "swap_rows":
+            expected[i], expected[j] = expected[j], expected[i]
+        else:
+            factor = rational(parse(data["factor"]))
+            expected[i] = [a + factor * b for a, b in zip(start[i], start[j])]
+    return (GOOD, "") if rows == expected else (FALSE, "other rows")
+
+
+def limit_args(text):
+    parts = text[6:-1].split(", ")
+    side = 0 if parts[-2].isidentifier() and parts[-2] != "oo" else int(parts.pop())
+    return ", ".join(parts[:-2]), parts[-2], parts[-1], side
+
+
+def near_points(target, side):
+    source = random.Random(target)
+    if target in ("oo", "-oo"):
+        return [mp.mpf(source.uniform(50, 90)) * (1 if target == "oo" else -1) for _ in range(4)]
+    return [number(target) + (side or 1) * mp.mpf(source.uniform(0.001, 0.02)) for _ in range(4)]
+
+
+def check_limit_step(step, steps, args, result):
+    before, after = step["before"], step["after"]
+    if step["rule"] == "indeterminate_form":
+        infinite = r"(oo|\(-oo\)|-oo)"
+        if not re.fullmatch(rf"0/0|{infinite}/{infinite}|0\*{infinite}|oo - oo|1\*\*{infinite}|0\*\*0|oo\*\*0", after):
+            return FALSE, "it is not an indeterminate form"
+        following = steps[steps.index(step) + 1]["before"]
+        return (GOOD, "") if following in (before, limit_args(before)[0]) else (FALSE, "the next step is about another limit")
+    if not before.startswith("Limit("):
+        return check_evaluate([before], after)
+    f, *at = limit_args(before)
+    if not after.startswith("Limit("):
+        return check_limit((f, *at), after)
+    g, *there = limit_args(after)
+    if at[:2] != there[:2] or (at[2] != there[2] and step["rule"] != "one_sided_domain"):
+        return FALSE, "another target"
+    points = near_points(at[1], there[2])
+    if step["rule"] == "lhopital_rule":
+        data, name = step["data"], at[0]
+        pairs = [(f, f"({data['numerator']})/({data['denominator']})"),
+                 (g, f"({data['numerator_derivative']})/({data['denominator_derivative']})")]
+        for part in ("numerator", "denominator"):
+            function, derivative = curve(data[part], name), curve(data[f"{part}_derivative"], name)
+            kind, reason = agree("", ((x, slope(function, x), attempt(derivative, x, PLAIN)) for x in points))
+            if kind != GOOD:
+                return kind, reason
+    else:
+        pairs = [(f, g)]
+    for one, other in pairs:
+        kind, reason = agree("", ((x, attempt(curve(one, at[0]), x, PLAIN), attempt(curve(other, at[0]), x, PLAIN)) for x in points))
+        if kind != GOOD:
+            return kind, reason
+    return GOOD, ""
+
+
+def check_integral_step(step, steps, args, result):
+    before, after = (re.sub(r" \+ C$", "", step[side]) for side in ("before", "after"))
+    integral = re.compile(r"Integral\((.*), (\w+)\)$")
+    if step["rule"] in ("partial_fractions_form", "clear_denominators", "find_coefficients"):
+        found = next(each["after"] for each in steps[steps.index(step):] if each["rule"] == "find_coefficients")
+        values = {part[0]: f"({part[4:]})" for part in found.split(", ")} | {"u": "x"}
+        equations = {"partial_fractions_form": [f"{before} = {after}"], "clear_denominators": [before, after],
+                     "find_coefficients": [before]}[step["rule"]]
+        for equation in equations:
+            left, right = (re.sub(r"\b[A-Zu]\b", lambda m: values.get(m[0], m[0]), side) for side in equation.split(" = "))
+            kind, reason = check_evaluate([right], left)
+            if kind != GOOD:
+                return kind, reason
+        return GOOD, ""
+    if step["rule"] == "change_variable":
+        scale, outer = after.split("Integral(", 1)
+        outer, name = outer[:-1].rsplit(", ", 1)
+        _, inner = before.split(" = ", 1)
+        scale = scale.rstrip("*") or "1"
+        inner_curve, outer_curve = curve(inner, "x"), curve(f"({'-1' if scale == '-' else scale})*({outer})", name)
+        integrands = [args[0]] + [found[1] for each in steps if (found := integral.match(each["before"]))]
+        for text in integrands:
+            whole = curve(text, "x")
+            try:
+                points = trial_points(text, whole, inner_curve)
+                pairs = [(x, attempt(whole, x, PLAIN), attempt(outer_curve, attempt(inner_curve, x, PLAIN), PLAIN)
+                          * slope(inner_curve, x)) for x in points]
+            except (Unreadable, TypeError):
+                continue
+            if agree(text, pairs)[0] == GOOD:
+                return GOOD, ""
+        return FALSE, "it is not the integrand of any integral"
+    if before.startswith("Limit("):
+        return check_limit(limit_args(before), after)
+    found = integral.match(before)
+    if found and step["rule"] != "cyclic_by_parts":
+        return check_integral((found[1], found[2], None, None), after + " + C")
+    if found:
+        direct, _, rest = after.partition("Integral(")
+        sign, _, scale = direct.rstrip("*").rpartition(" - ")
+        again = curve(f"(1 + {scale or '1'})*({found[1]})", found[2])
+        return agree(sign, ((x, attempt(again, x, PLAIN), slope(curve(sign, found[2]), x))
+                            for x in trial_points(found[1], again)))
+    name = "u" if re.search(r"\bu\b", before + after) else "x"
+    if step["rule"] == "join_constant" or "+ C" in step["before"]:
+        a, b = curve(before, name), curve(after, name)
+        return agree(before + after, ((x, slope(a, x), slope(b, x)) for x in trial_points(before, a, b)))
+    return check_evaluate([re.sub(r"\bu\b", "x", before)], re.sub(r"\bu\b", "x", after))
+
+
+def check_method(function, args, text):
+    plain, known = plain_call(function, args)
+    if text is None:
+        return CHECKS[plain](known, None)
+    answer = json.loads(text)
+    result, steps = answer["result"], answer["steps"]
+    verdict, reason = CHECKS[plain](known, result)
+    if verdict in FAILURES:
+        return verdict, reason
+    if not steps:
+        return FALSE, "it has no steps"
+    for step in steps:
+        kind, fault = globals()[f"check_{plain}_step"](step, steps, known, result)
+        if kind in (FALSE, MISSING):
+            return FALSE, f"{step['rule']}, {step['before']} -> {step['after']}: {fault}"
+        if kind == UNCHECKED:
+            verdict, reason = UNCHECKED, f"{step['rule']}, {step['before']} -> {step['after']}: {fault}"
+    last = [step for step in steps if step["rule"] != "verify_solution"][-1]["after"]
+    ends = (sorted(part.partition(" = ")[2] for part in last.split(", ")) == sorted(json.loads(result))
+            if plain == "solve" else last == result)
+    return (verdict, reason) if ends else (FALSE, f"the steps end in {last}")
+
+
+def check_solve_method(args, text):
+    return check_method("solve_method", args, text)
+
+
+def check_determinant_method(args, text):
+    return check_method("determinant_method", args, text)
+
+
+def check_limit_method(args, text):
+    return check_method("limit_method", args, text)
+
+
+def check_integral_method(args, text):
+    return check_method("integral_method", args, text)
+
+
 CHECKS = {name[6:]: check for name, check in list(globals().items())
           if name.startswith("check_")}
 CAN_FAIL = {"derivative", "implicit_derivative", "integral", "integral_numeric", "evaluate_integrals", "limit", "matrix_op",
             "solve_linear_system", "evaluate", "substitute",
-            "evaluate_digits", "study", "ode_solve", "series_convergence"}
+            "evaluate_digits", "study", "ode_solve", "series_convergence", "limit_method", "integral_method"}
 
 
 def judge(function, args, status, text):
@@ -2125,6 +2378,70 @@ def without_product_signs(r):
     return function, re.sub(r"(?<![\w./*^])(\d+)\*(?=[a-z]\w*\b(?!\())", r"\1", text), *rest
 
 
+def irrational_polynomial(r):
+    number = lambda: r.choice(["sqrt(2)", "2*sqrt(2)", "sqrt(3)", "pi", "E", "(1 + sqrt(2))", "3**(1/3)", "2", "1/3"])
+    inside = r.choice(["x", "x", f"(x - {number()})", f"(x + {number()} - 1)"])
+    degree = r.choice([3, 3, 4])
+    lower = [f"{r.choice(['+', '-'])} {number()}*{inside}**{k}" for k in range(1, degree) if r.random() < 0.3]
+    return " ".join([r.choice(["", "2*", "sqrt(2)*"]) + f"{inside}**{degree}", *lower, "=", number()])
+
+
+def chosen_quadratic(r):
+    a = coefficient(Fraction(nonzero(r, 4), r.choice([1, 1, 1, 2, 3])))
+    shifted = f"{a}*(x + {r.randint(-4, 4)})**2"
+    left, right = r.choice([
+        (planted(r, 2), "0"), (planted(r, 2), "0"), (quadratic(r), line(r)), (quadratic(r), "0"),
+        (f"{a}*x**2 + {coefficient(Fraction(r.randint(-9, 9), 2))}*x", str(r.randint(-5, 5))),
+        (shifted, str(r.randint(-9, 9))), (f"x*({line(r)})", str(r.randint(-5, 5))),
+        (f"x**2 + {r.choice(['sqrt(2)', 'pi', '0.5', '1.2'])}*x", str(r.randint(-3, 3))),
+        (f"({line(r)})*({line(r)})", "0"), (f"{r.randint(1, 5) ** 2}*x**2", str(r.randint(1, 9) ** 2)),
+    ])
+    return f"{left} = {right}", "x", r.choice(["factoring", "completing_square", "quadratic_formula"])
+
+
+def chosen_determinant(r):
+    method = r.choice(["sarrus", "cofactors", "row_reduction"])
+    size = 3 if method == "sarrus" else r.choice([3, 4]) if method == "cofactors" else r.randint(2, 5)
+    entries = [str(Fraction(r.randint(-5, 5), r.choice([1, 1, 1, 2, 3]))) for _ in range(size * size)]
+    return f"{size};{size};" + ",".join(entries), method
+
+
+def chosen_limit(r):
+    a, b, k = nonzero(r), nonzero(r, 4), r.randint(1, 4)
+    c, m = r.randint(-3, 3), r.randint(1, 5)
+    method = r.choice(["factoring", "conjugate", "highest_power", "notable_limit", "lhopital"])
+    zero = poly([-c, 1])
+    small = r.choice(["x", f"{m}*x", f"{a}*x", f"x**{k}"])
+    pieces = [f"sin({small})", f"tan({m}*x)", f"(exp({small}) - 1)", f"log(1 + {m}*x)", f"(1 - cos({a}*x))",
+              f"atan({m}*x)", f"asin({a}*x)", f"({k + 1}**x - 1)"]
+    near, far = {
+        "factoring": ([f"({poly(poly_mul([-c, 1], [a, b]))})/({poly(poly_mul([-c, 1], [b, a]))})",
+                       f"(x**3 - {c ** 3})/({zero})", f"({poly(poly_mul([-c, 1], [-c, 1]))})/({zero})"], None),
+        "conjugate": ([f"(sqrt({poly([k * k - c, 1])}) - {k})/({zero})", f"({zero})/(sqrt({poly([k * k - c, 1])}) - {k})"],
+                      [f"sqrt(x**2 + {a}*x) - x", f"sqrt(x**2 + {a}) - sqrt(x**2 + {b})", f"sqrt(x + {m}) - sqrt(x)"]),
+        "highest_power": (None, [f"({quadratic(r)})/({quadratic(r)})", f"({line(r)})/({quadratic(r)})",
+                                 f"({quadratic(r)})/({line(r)})", f"sqrt({k}*x**2 + 1)/({line(r)})"]),
+        "notable_limit": ([f"{r.choice(pieces)}/({b}*x)", f"{r.choice(pieces)}/{r.choice(pieces)}", f"x/{r.choice(pieces)}",
+                           f"{r.choice(pieces)}*{r.choice(pieces)}/x**2", f"(1 + {a}*x)**({b}/x)", f"cos({m}*x)**(1/x**2)"],
+                          [f"(1 + {a}/x)**({b}*x)", f"x*sin({a}/x)", f"(({line(r)})/({line(r)}))**x"]),
+        "lhopital": ([f"{r.choice(pieces)}/({b}*x)", f"{r.choice(pieces)}/{r.choice(pieces)}", f"(exp(x) - 1 - x)/x**{k}",
+                      f"(tan(x) - x)/x**{m}", "x*log(x)"], [f"log(x)/x**(1/{k})", f"x**{k}*exp(-x)", f"({k}**x)/x"]),
+    }[method]
+    if near is None or far is not None and r.random() < 0.4:
+        return r.choice(far), "x", r.choice(["oo", "oo", "-oo"]), 0, method
+    local = method in ("factoring", "conjugate")
+    return r.choice(near), "x", str(c) if local else "0", r.choice([0, 0, 0, 1, -1]), method
+
+
+def chosen_integral(r):
+    function, *args = ("integral", *definite(r)) if r.random() < 0.3 else ("integral", integrand(r), "x", None, None)
+    k, m = r.randint(1, 4), r.randint(2, 4)
+    if r.random() < 0.3:
+        args[0] = r.choice([f"({line(r)})**{m}", f"x*({line(r)})**{m}", f"(x**2 + {k})**{m}*x", f"x**{k}*({quadratic(r)})",
+                            f"x**{k}*exp({m}*x)", f"x**2*cos({m}*x)", f"({line(r)})/({planted(r, 2)})"])
+    return *args, r.choice(["substitution", "by_parts", "partial_fractions", "expansion"])
+
+
 FAMILIES = {
     "evaluate": lambda r: ("evaluate", r.choice([constant, expression])(r)),
     "evaluate_digits": lambda r: ("evaluate_digits", constant(r), r.choice([5, 20, 40])),
@@ -2140,6 +2457,7 @@ FAMILIES = {
     "limit": lambda r: ("limit", *limit(r)),
     "series": lambda r: ("series", *series(r)),
     "algebraic": lambda r: ("solve", " = ".join(algebraic(r)), "x"),
+    "irrational": lambda r: ("solve", irrational_polynomial(r), "x"),
     "transcendental": lambda r: ("solve", " = ".join(transcendental(r)), "x"),
     "numeric": lambda r: ("solve_numeric", equation(r), "x",
                           *r.choice([("-5", "5"), ("0", "10"), ("-1", "2*pi"), ("-20", "3/2")])),
@@ -2159,6 +2477,10 @@ FAMILIES = {
     "matrix": lambda r: ("matrix_op", *matrix_op(r)),
     "large_matrix": lambda r: ("matrix_op", *large_matrix(r)),
     "eigen": lambda r: ("eigen", eigen(r)),
+    "quadratic_method": lambda r: ("solve_method", *chosen_quadratic(r)),
+    "determinant_method": lambda r: ("determinant_method", *chosen_determinant(r)),
+    "limit_method": lambda r: ("limit_method", *chosen_limit(r)),
+    "integral_method": lambda r: ("integral_method", *chosen_integral(r)),
     "decimals": written_in_decimals,
     "implicit": without_product_signs,
 }
@@ -2183,7 +2505,50 @@ WAVE = (
     '}'
 )
 
+
+def told(result, *steps):
+    return json.dumps({"result": result, "steps": [
+        {"rule": rule, "before": before, "after": after, "data": data[0] if data else {}}
+        for rule, before, after, *data in steps]})
+
+
+FACTORED = ("zero_product", "(x - 2)*(x + 3) = 0", "x - 2 = 0, x + 3 = 0")
+SOLVED = ("solve_each_equation", "x - 2 = 0, x + 3 = 0", "x = 2, x = -3")
+SUBSTITUTED = ("u_substitution", "Integral(x*cos(x**2), x)", "(1/2)*sin(x**2)")
+WITH_CONSTANT = ("add_constant", "(1/2)*sin(x**2)", "(1/2)*sin(x**2) + C")
+
 KNOWN = [
+    (GOOD, "solve_method", ("x**2 + x = 6", "x", "factoring"), OK, told('["2","-3"]', FACTORED, SOLVED)),
+    (FALSE, "solve_method", ("x**2 + x = 6", "x", "factoring"), OK,
+     told('["2","-3"]', ("split_middle_term", "x**2 + x - 6 = 0", "x**2 + 3*x - 3*x - 6 = 0"), FACTORED, SOLVED)),
+    (FALSE, "solve_method", ("x**2 + x = 6", "x", "factoring"), OK,
+     told('["2","-3"]', ("factor_pair", "x**2 + x - 6 = 0", "3*(-2) = -6, 3 - 2 = 2"), FACTORED, SOLVED)),
+    (FALSE, "solve_method", ("x**2 + x = 6", "x", "factoring"), OK, told('["2","-3"]', FACTORED)),
+    (FALSE, "solve_method", ("x**2 + x = 6", "x", "factoring"), OK, told('["2","-3"]')),
+    (GOOD, "determinant_method", ("3;3;1,2,3,4,5,6,7,8,10", "sarrus"), OK,
+     told("-3", ("falling_diagonals", "1*5*10 + 2*6*7 + 3*4*8", "230"), ("subtract_diagonals", "230 - 233", "-3"))),
+    (FALSE, "determinant_method", ("3;3;1,2,3,4,5,6,7,8,10", "sarrus"), OK,
+     told("-3", ("falling_diagonals", "1*5*10 + 2*6*7 + 3*4*8", "231"), ("subtract_diagonals", "230 - 233", "-3"))),
+    (FALSE, "determinant_method", ("2;2;1,2,3,4", "row_reduction"), OK,
+     told("-2", ("add_row_multiple", "Matrix([[1, 2], [3, 4]])", "Matrix([[1, 2], [0, 2]])", {"row": 2, "with": 1, "factor": "-3"}),
+          ("triangular_determinant", "det(Matrix([[1, 2], [0, -2]]))", "-2"))),
+    (GOOD, "limit_method", ("sin(3*x)/x", "x", "0", 0, "notable_limit"), OK,
+     told("3", ("form_notable_limits", "Limit(sin(3*x)/x, x, 0)", "Limit((sin(3*x)/(3*x))*3, x, 0)"),
+          ("notable_limit", "Limit(sin(3*x)/(3*x), x, 0)", "1"), ("limit_of_each_part", "Limit((sin(3*x)/(3*x))*3, x, 0)", "3"))),
+    (FALSE, "limit_method", ("sin(3*x)/x", "x", "0", 0, "notable_limit"), OK,
+     told("3", ("form_notable_limits", "Limit(sin(3*x)/x, x, 0)", "Limit((sin(3*x)/(3*x))*2, x, 0)"),
+          ("limit_of_each_part", "Limit((sin(3*x)/(3*x))*3, x, 0)", "3"))),
+    (FALSE, "limit_method", ("x**2/x", "x", "0", 0, "lhopital"), OK,
+     told("0", ("lhopital_rule", "Limit(x**2/x, x, 0)", "Limit((3*x)/1, x, 0)",
+                {"numerator": "x**2", "denominator": "x", "numerator_derivative": "3*x", "denominator_derivative": "1"}),
+          ("direct_substitution", "Limit(3*x, x, 0)", "0"))),
+    (GOOD, "integral_method", ("x*cos(x**2)", "x", None, None, "substitution"), OK,
+     told("(1/2)*sin(x**2) + C", ("change_variable", "u = x**2", "(1/2)*Integral(cos(u), u)"), SUBSTITUTED, WITH_CONSTANT)),
+    (FALSE, "integral_method", ("x*cos(x**2)", "x", None, None, "substitution"), OK,
+     told("(1/2)*sin(x**2) + C", ("change_variable", "u = x**2", "2*Integral(cos(u), u)"), SUBSTITUTED, WITH_CONSTANT)),
+    (FALSE, "integral_method", ("1/(x*(x + 1))", "x", None, None, "partial_fractions"), OK,
+     told("log(abs(x)) - log(abs(x + 1)) + C", ("find_coefficients", "1 = A*(x + 1) + B*x", "A = 1, B = 1"),
+          ("add_constant", "log(abs(x)) - log(abs(x + 1))", "log(abs(x)) - log(abs(x + 1)) + C"))),
     (GOOD, "eigen", ("2;2;2,1,1,2",), OK,
      '{"polynomial":"t**2 - 4*t + 3","variable":"t","eigenvalues":[{"value":"1","multiplicity":1,"vectors":[["1","-1"]]},{"value":"3","multiplicity":1,"vectors":[["1","1"]]}],"diagonalizable":true}'),
     (FALSE, "eigen", ("2;2;2,1,1,2",), OK,
@@ -2218,6 +2583,10 @@ KNOWN = [
     (FALSE, "ode_solve", ("Derivative(y, x) = x*y", "x", "y", "0", "3"), OK,
      '{"implicit":"log(abs(y)) = x**2/2 + log(3)","constant":null,"constant_solutions":[],'
      '"solutions":[{"value":"2*exp(x**2/2)","conditions":[]}]}'),
+    (GOOD, "ode_solve", ("x*Derivative(y, x) = sqrt(1 - y**2)", "x", "y", "pi", "a"), OK,
+     '{"implicit":"asin(y) = log(abs(x)) - log(pi) + asin(a)","constant":null,"constant_solutions":[],'
+     '"solutions":[{"value":"sin(log(abs(x)) - log(pi) + asin(a))",'
+     '"conditions":["log(abs(x)) - log(pi) + asin(a) >= -pi/2","log(abs(x)) - log(pi) + asin(a) <= pi/2"]}]}'),
     (FALSE, "ode_solve", ("Derivative(y, x) = sqrt(y)", "x", "y", None, None), OK,
      '{"implicit":"2*sqrt(y) = x + C","constant":"C","constant_solutions":["0"],'
      '"solutions":[{"value":"(x + C)**2/4","conditions":[]}]}'),
@@ -2267,6 +2636,10 @@ KNOWN = [
     (MISSING, "solve", ("sqrt(x) = 0", "x"), OK, "[]"),
     (GOOD, "solve", ("x**2/x = 0", "x"), OK, "[]"),
     (GOOD, "solve", ("x**3 = 8", "x"), OK, '["2", "-1 + I*sqrt(3)", "-1 - I*sqrt(3)"]'),
+    (FALSE, "solve", ("x**3 = sqrt(2)", "x"), OK, '["0"]'),
+    (MISSING, "solve", ("x**3 = sqrt(2)", "x"), OK, '["2**(1/6)"]'),
+    (GOOD, "solve", ("x**3 = sqrt(2)", "x"), OK,
+     '["2**(1/6)", "2**(1/6)*(-1/2 + 1/2*I*sqrt(3))", "2**(1/6)*(-1/2 - 1/2*I*sqrt(3))"]'),
     (GOOD, "solve", ("x**(2/3) + x = 1", "x"), OK, '["0.430159709001947"]'),
     (GOOD, "solve", ("x**2 = 2**x", "x"), OK, '["2", "4", "-0.766664695962123"]'),
     (GOOD, "solve", ("(x**2 - 2*x + 1)/(x - 1) = 0", "x"), OK, "[]"),
@@ -2420,10 +2793,26 @@ class Engine:
 
     def __call__(self, function, args):
         name = f"math_sdk_{function}"
+        if function.endswith("_method"):
+            return self.by_method(function, args)
         plain = self.call(name, args, 2)
         with_steps = self.call(f"{name}_steps", args, 3) if hasattr(
             self.library, f"{name}_steps") else plain
         return *plain, plain == with_steps
+
+    # The result and the steps in one text, and whether the result is the one without a method.
+    def by_method(self, function, args):
+        out = [ctypes.c_char_p() for _ in range(3)]
+        inputs = [arg.encode() if isinstance(arg, str) else arg for arg in args]
+        status = getattr(self.library, f"math_sdk_{function}_steps")(*inputs, *map(ctypes.byref, out))
+        value, steps, error = [(pointer.value or b"").decode() for pointer in out]
+        for pointer in out:
+            self.library.math_sdk_free_string(pointer)
+        if status != OK:
+            return status, error, True
+        plain, known = plain_call(function, args)
+        text = json.dumps({"result": value, "steps": json.loads(steps)})
+        return status, text, self.call(f"math_sdk_{plain}", known, 2) == (OK, value)
 
 
 def work(path, pipe):
@@ -2539,7 +2928,7 @@ def main():
     if options.case:
         function, *args = options.case
         args = [None if arg == "None" else int(arg)
-                if (function, i) in {("limit", 3), ("series", 3), ("derivative", 2), ("implicit_derivative", 3),
+                if (function, i) in {("limit", 3), ("limit_method", 3), ("series", 3), ("derivative", 2), ("implicit_derivative", 3),
                                      ("evaluate_digits", 1)} else arg
                 for i, arg in enumerate(args)]
         result = next(run([("case", function, *args)], options.library, 1, options.patience))

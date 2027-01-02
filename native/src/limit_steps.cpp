@@ -107,12 +107,13 @@ Quotient as_quotient(const Expr &f)
 class LimitExplainer
 {
 public:
-    LimitExplainer(const Var &x, const Expr &target, int side, int told_side, StepTrace &trace)
+    LimitExplainer(const Var &x, const Expr &target, int side, int told_side, StepTrace &trace, LimitMethod method)
         : x_(x)
         , target_(target)
         , side_(side)
         , told_side_(told_side)
         , trace_(trace)
+        , method_(method)
         , at_target_{{x, target}}
     {
     }
@@ -130,7 +131,7 @@ public:
         const auto kept = trace_.size();
         const auto attempts = {
             &LimitExplainer::directly, &LimitExplainer::without_absolute_values, &LimitExplainer::by_parts, &LimitExplainer::squeezed,
-            &LimitExplainer::known, &LimitExplainer::as_power, &LimitExplainer::with_quotient,
+            &LimitExplainer::known, &LimitExplainer::by_notable_limits, &LimitExplainer::as_power, &LimitExplainer::with_quotient,
             &LimitExplainer::with_product, &LimitExplainer::with_difference,
         };
         for (const auto attempt : attempts) {
@@ -152,7 +153,27 @@ public:
         return text(is_one(q.denominator) ? str(q.numerator) : wrap(str(q.numerator)) + "/" + wrap(str(q.denominator)));
     }
 
+    bool has_used_method() const
+    {
+        static const std::map<LimitMethod, std::string> rules{
+            {LimitMethod::factoring, "cancel_common_factor"},
+            {LimitMethod::conjugate, "multiply_by_conjugate"},
+            {LimitMethod::highest_power, "divide_by_highest_power"},
+            {LimitMethod::notable_limit, "notable_limit"},
+            {LimitMethod::lhopital, "lhopital_rule"},
+        };
+        return method_ == LimitMethod::any || trace_.has(rules.at(method_));
+    }
+
 private:
+    // The chosen method goes before the others. L'Hopital's rule goes alone: it
+    // would do by itself what is left of the others.
+    bool may_use(LimitMethod method) const
+    {
+        return method_ == LimitMethod::any || method_ == method
+            || (method_ != LimitMethod::lhopital && method != LimitMethod::lhopital && has_used_method());
+    }
+
     static constexpr int max_depth = 7;
     static constexpr int max_limits = 200;
     static constexpr int max_tried = 40;
@@ -453,7 +474,7 @@ private:
 
     bool known(const Expr &f, const std::string &shown, const Expr &goal, int)
     {
-        if (!eq(*target_, *SymEngine::zero)) {
+        if (!eq(*target_, *SymEngine::zero) || !may_use(LimitMethod::notable_limit)) {
             return false;
         }
         StepTrace found;
@@ -462,6 +483,208 @@ private:
         }
         add("indeterminate_form", shown, "0/0");
         trace_.append(found);
+        return true;
+    }
+
+    // sin(3*x)/(3*x), which tends to `limit`. The factor it comes from is that
+    // times `rest`.
+    struct Notable
+    {
+        std::string written;
+        Expr limit;
+        Expr rest;
+    };
+
+    bool vanishes(const Expr &u)
+    {
+        return depends(u) && toward(u).kind == Kind::zero;
+    }
+
+    static std::string ratio_str(const Expr &top, const Expr &bottom)
+    {
+        return wrap(str(top)) + "/" + wrap(str(bottom));
+    }
+
+    std::optional<Notable> notable_of(const Expr &g)
+    {
+        if (is_a<SymEngine::Sin>(*g) || is_a<SymEngine::Tan>(*g) || is_a<SymEngine::ASin>(*g) || is_a<SymEngine::ATan>(*g)) {
+            // They are odd, and SymEngine keeps sin(x - 2) as -sin(-x + 2).
+            const auto u = g->get_args().front();
+            const auto shown = str(starts_negative(u) ? distributed(SymEngine::minus_one, u) : u);
+            const auto text = str(g);
+            return vanishes(u)
+                ? std::optional(Notable{text.substr(0, text.find('(')) + "(" + shown + ")/" + wrap(shown), SymEngine::one, u})
+                : std::nullopt;
+        }
+        if (is_a<SymEngine::Log>(*g)) {
+            const auto u = less_one(g->get_args().front());
+            return vanishes(u) ? std::optional(Notable{ratio_str(g, u), SymEngine::one, u}) : std::nullopt;
+        }
+        if (!is_a<SymEngine::Add>(*g)) {
+            return std::nullopt;
+        }
+        // c*exp(u) - c and c - c*cos(u).
+        const auto &sum = SymEngine::down_cast<const SymEngine::Add &>(*g);
+        const auto &terms = sum.get_dict();
+        if (terms.size() != 1 || !eq(*sum.get_coef(), *SymEngine::neg(terms.begin()->second))) {
+            return std::nullopt;
+        }
+        const auto &inside = terms.begin()->first;
+        const Expr scale = terms.begin()->second;
+        if (is_a<SymEngine::Cos>(*inside)) {
+            const auto square = SymEngine::pow(inside->get_args().front(), SymEngine::integer(2));
+            const auto top = SymEngine::sub(SymEngine::one, inside);
+            return vanishes(square) ? std::optional(Notable{
+                ratio_str(top, square), SymEngine::rational(1, 2), SymEngine::mul(SymEngine::neg(scale), square),
+            }) : std::nullopt;
+        }
+        if (is_a<SymEngine::Pow>(*inside) && !depends(inside->get_args().front())) {
+            const auto u = inside->get_args().back();
+            const auto top = SymEngine::sub(inside, SymEngine::one);
+            return vanishes(u) ? std::optional(Notable{
+                ratio_str(top, u), SymEngine::log(inside->get_args().front()), SymEngine::mul(scale, u),
+            }) : std::nullopt;
+        }
+        return std::nullopt;
+    }
+
+    // 1/x for (x + 1)/x.
+    static Expr less_one(const Expr &f)
+    {
+        Expr top;
+        Expr bottom;
+        SymEngine::as_numer_denom(f, SymEngine::outArg(top), SymEngine::outArg(bottom));
+        return SymEngine::div(SymEngine::expand(SymEngine::sub(top, bottom)), bottom);
+    }
+
+    // (x - 2)/(x**2 - 4) for -(-x + 2)/(x**2 - 4).
+    static Expr with_positive_sums(const Expr &f)
+    {
+        Expr out = SymEngine::one;
+        for (const auto &factor : factors_of(f)) {
+            const bool is_power = is_a<SymEngine::Pow>(*factor) && is_a<SymEngine::Integer>(*factor->get_args().back());
+            const auto base = is_power ? factor->get_args().front() : factor;
+            const Expr exponent = is_power ? factor->get_args().back() : Expr(SymEngine::one);
+            out = SymEngine::mul(out, !starts_negative(base) ? factor : SymEngine::mul(
+                SymEngine::pow(SymEngine::minus_one, exponent),
+                SymEngine::pow(distributed(SymEngine::minus_one, base), exponent)
+            ));
+        }
+        return out;
+    }
+
+    void add_parts(const std::string &written, const Expr &goal, const std::vector<std::pair<std::string, Expr>> &parts)
+    {
+        boost::json::array listed;
+        for (const auto &[part, value] : parts) {
+            listed.push_back({{"expression", part}, {"value", str(value)}});
+        }
+        add("limit_of_each_part", written, str(goal), {{"parts", std::move(listed)}});
+    }
+
+    // sin(3*x)/x as sin(3*x)/(3*x)*3, and (1 + 3/x)**x as ((1 + 3/x)**(x/3))**3.
+    bool by_notable_limits(const Expr &f, const std::string &shown, const Expr &goal, int depth)
+    {
+        if (method_ != LimitMethod::notable_limit) {
+            return false;
+        }
+        if (is_a<SymEngine::Pow>(*f) && depends(f->get_args().back())) {
+            return by_number_e(f, shown, goal, depth);
+        }
+        std::vector<std::pair<std::string, Expr>> parts;
+        std::string above;
+        std::string below;
+        Expr rest = SymEngine::one;
+        Expr known = SymEngine::one;
+        Expr others = SymEngine::one;
+        auto factors = factors_of(f);
+        std::sort(factors.begin(), factors.end(), [](const auto &a, const auto &b) { return str(a) < str(b); });
+        for (const auto &factor : factors) {
+            const bool is_power = is_a<SymEngine::Pow>(*factor) && is_a<SymEngine::Integer>(*factor->get_args().back());
+            const Expr exponent = is_power ? factor->get_args().back() : Expr(SymEngine::one);
+            const auto notable = depends(factor) ? notable_of(is_power ? factor->get_args().front() : factor) : std::nullopt;
+            if (!notable) {
+                rest = SymEngine::mul(rest, factor);
+                others = SymEngine::mul(others, factor);
+                continue;
+            }
+            rest = SymEngine::mul(rest, SymEngine::pow(notable->rest, exponent));
+            known = SymEngine::mul(known, SymEngine::pow(notable->limit, exponent));
+            const bool is_below = divides(factor);
+            const auto times = is_below ? SymEngine::neg(exponent) : exponent;
+            auto &side = is_below ? below : above;
+            side += (side.empty() ? "(" : "*(") + notable->written + ")" + (is_one(times) ? "" : "**" + str(times));
+            parts.emplace_back(notable->written, notable->limit);
+        }
+        if (parts.empty()) {
+            return false;
+        }
+        const auto q = as_quotient(f);
+        const bool is_quotient = toward(q.numerator).kind == Kind::zero && toward(q.denominator).kind == Kind::zero;
+        const auto other = toward(others);
+        // x*sin(1/x) toward oo.
+        const bool is_product = other.kind == Kind::infinite && toward(SymEngine::div(f, others)).kind == Kind::zero;
+        if (!is_quotient && !is_product) {
+            return false;
+        }
+        rest = with_positive_sums(rest);
+        const auto left = toward(rest);
+        if (left.kind == Kind::unknown || !same(SymEngine::mul(known, left.value), goal)) {
+            return false;
+        }
+        add("indeterminate_form", shown, is_quotient ? "0/0" : "0*" + wrap(str(other.value)));
+        const bool is_alone = is_one(rest) && parts.size() == 1 && below.empty() && above.back() == ')';
+        const bool has_many_below = below.find(")*(") != std::string::npos || (!below.empty() && below.back() != ')');
+        const auto written = text(is_alone ? parts.front().first
+            : (above.empty() ? "1" : above) + (below.empty() ? "" : "/") + (has_many_below ? "(" + below + ")" : below)
+                + (is_one(rest) ? "" : "*" + wrap(str(rest))));
+        trace_.add("form_notable_limits", shown, written);
+        for (const auto &[part, value] : parts) {
+            add("notable_limit", text(part), str(value));
+        }
+        if (is_alone) {
+            return true;
+        }
+        if (depends(rest)) {
+            if (!is_evident(rest) && !reach(rest, text(as_quotient(rest)), left.value, depth + 1)) {
+                return false;
+            }
+            parts.emplace_back(str(rest), left.value);
+        }
+        add_parts(written, goal, parts);
+        return true;
+    }
+
+    bool by_number_e(const Expr &f, const std::string &shown, const Expr &goal, int depth)
+    {
+        const auto base = f->get_args().front();
+        const auto exponent = f->get_args().back();
+        const auto u = less_one(base);
+        if (!vanishes(u) || toward(exponent).kind != Kind::infinite) {
+            return false;
+        }
+        const auto times = in_school_form(SymEngine::mul(exponent, u));
+        const auto left = toward(times);
+        if ((left.kind != Kind::finite && left.kind != Kind::zero) || !same(SymEngine::exp(left.value), goal)) {
+            return false;
+        }
+        add("indeterminate_form", shown, "1**" + wrap(str(toward(exponent).value)));
+        const auto unit = SymEngine::pow(base, reciprocal(u));
+        if (is_one(times)) {
+            add("notable_limit", shown, str(goal));
+            return true;
+        }
+        const auto written = text("(" + str(unit) + ")**" + wrap(str(times)));
+        add("form_notable_limits", shown, written);
+        add("notable_limit", text(str(unit)), "E");
+        std::vector<std::pair<std::string, Expr>> parts{{str(unit), SymEngine::E}};
+        if (depends(times)) {
+            if (!is_evident(times) && !reach(times, text(as_quotient(times)), left.value, depth + 1)) {
+                return false;
+            }
+            parts.emplace_back(str(times), left.value);
+        }
+        add_parts(written, goal, parts);
         return true;
     }
 
@@ -598,6 +821,9 @@ private:
 
     bool with_conjugate(const Quotient &q, bool on_top, const std::string &shown, const Expr &goal, int depth)
     {
+        if (!may_use(LimitMethod::conjugate)) {
+            return false;
+        }
         std::optional<std::pair<Expr, Expr>> difference;
         Expr rest_of_top = SymEngine::one;
         for (const auto &factor : factors_of(on_top ? q.numerator : q.denominator)) {
@@ -739,7 +965,7 @@ private:
 
     bool over_highest_power(const Quotient &q, const std::string &shown, const Expr &goal, int depth)
     {
-        if (is_finite_value(target_) || !depends(q.denominator)) {
+        if (is_finite_value(target_) || !depends(q.denominator) || !may_use(LimitMethod::highest_power)) {
             return false;
         }
         const auto top = degree_of(q.numerator);
@@ -771,7 +997,8 @@ private:
     {
         const auto top = shorter_derivative(q.numerator);
         const auto bottom = shorter_derivative(q.denominator);
-        if (!depends(q.numerator) || !depends(q.denominator) || eq(*bottom, *SymEngine::zero)) {
+        if (!depends(q.numerator) || !depends(q.denominator) || eq(*bottom, *SymEngine::zero)
+            || !may_use(LimitMethod::lhopital)) {
             return false;
         }
         // A derivative of the denominator that keeps going through 0 can hide in
@@ -810,7 +1037,7 @@ private:
             }
             return done;
         };
-        if (is_finite_value(target_)
+        if (is_finite_value(target_) && may_use(LimitMethod::factoring)
             && next(cancel_common_root(q.numerator, q.denominator, x_, target_, told_side_, str(goal), trace_))) {
             return true;
         }
@@ -993,6 +1220,7 @@ private:
     int side_;
     int told_side_;
     StepTrace &trace_;
+    LimitMethod method_;
     SymEngine::map_basic_basic at_target_;
     std::map<std::string, std::optional<Expr>> known_;
     int asked_ = 0;
@@ -1009,13 +1237,14 @@ bool trace_limit_by_rules(
     int side,
     int told_side,
     const Expr &value,
-    StepTrace &trace
+    StepTrace &trace,
+    LimitMethod method
 )
 {
     StepTrace steps;
-    LimitExplainer explainer(x, target, side, told_side, steps);
+    LimitExplainer explainer(x, target, side, told_side, steps, method);
     try {
-        if (!explainer.reach(f, explainer.text(str(f)), value)) {
+        if (!explainer.reach(f, explainer.text(str(f)), value) || !explainer.has_used_method()) {
             return false;
         }
     } catch (const std::exception &) {

@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.10.0
+
+- **Choose the method of the steps:** `solveRootsWithSteps`, `limitWithSteps` and
+  `integralWithSteps` take a `method`, and the new `determinantWithSteps` needs one.
+  A quadratic by factoring, completing the square or the formula
+  (`MathQuadraticMethod`); a limit by factoring, conjugate, highest power, notable
+  limit or L'Hopital (`MathLimitMethod`); an integral by substitution, parts, partial
+  fractions or expansion (`MathIntegralMethod`); a determinant by Sarrus, cofactors
+  or row reduction (`MathDeterminantMethod`). One that does not solve the problem
+  throws `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+- **New `solveMethodSteps`, `limitMethodSteps`, `integralMethodSteps` and
+  `determinantMethodSteps`,** the same as raw strings.
+- New rules: `factor_pair`, `split_middle_term`, `group_terms`,
+  `factor_difference_of_squares`, `solve_each_equation`,
+  `complete_square_both_sides`, `perfect_square_trinomial`, `repeat_columns`,
+  `falling_diagonals`, `rising_diagonals`, `subtract_diagonals`,
+  `form_notable_limits` and `join_constant`.
+- **New `MathFactorPair`, `MathAreaModel`, `MathSquaredTerms`, `MathCompletedSquare`,
+  `MathDiagonalProducts` and `MathJoinedConstant`** in `MathStep.data`. An exhaustive
+  `switch` over `MathStepData` needs a case for them, and for `MathObliqueAsymptote`.
+- **Fixed `studyFunctionWithSteps` with an oblique asymptote,** such as
+  `(x^2 + 1)/x`, which threw `MATHSDK_STATUS_PARSE_ERROR`. The step now has a
+  `MathObliqueAsymptote`.
+- **Roots of a quadratic join their square roots:** `sqrt(57)`, where it was
+  `sqrt(3)*sqrt(19)`.
+- **Fixed false solutions of cubics:** `solveRoots` gave 0 for `x**3 = a` and
+  `x**3 = sqrt(2)`, and missed three solutions of `x**4 = a*x`.
+- **Fixed a hang** with `(x - b - 1)**4 = a` and similar quartics.
+- `solveInequality` answers `x**3 > sqrt(2)`, and `4**x = 32*2**(-x)` is `5/3`.
+- `series` of `acot(sqrt(x))` or `acsch(x)` at `0`, which has no whole powers, throws
+  `MATHSDK_STATUS_NOT_IMPLEMENTED` and not a division by zero.
+- The steps of `x**3 = a` and `x**4 = a` use `nth_root_both_sides` instead of a
+  single `solve_polynomial`.
+
 ## 0.9.0
 
 - **New `eigenvaluesOf`, `eigenvaluesOfWithSteps` and `eigen`:** the eigenvalues of

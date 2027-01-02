@@ -321,6 +321,49 @@ enum MathSystemMethod {
   final String nativeName;
 }
 
+enum MathQuadraticMethod {
+  factoring('factoring'),
+  completingSquare('completing_square'),
+  quadraticFormula('quadratic_formula');
+
+  const MathQuadraticMethod(this.nativeName);
+
+  final String nativeName;
+}
+
+enum MathLimitMethod {
+  factoring('factoring'),
+  conjugate('conjugate'),
+  highestPower('highest_power'),
+  notableLimit('notable_limit'),
+  lhopital('lhopital');
+
+  const MathLimitMethod(this.nativeName);
+
+  final String nativeName;
+}
+
+enum MathIntegralMethod {
+  substitution('substitution'),
+  byParts('by_parts'),
+  partialFractions('partial_fractions'),
+  expansion('expansion');
+
+  const MathIntegralMethod(this.nativeName);
+
+  final String nativeName;
+}
+
+enum MathDeterminantMethod {
+  sarrus('sarrus'),
+  cofactors('cofactors'),
+  rowReduction('row_reduction');
+
+  const MathDeterminantMethod(this.nativeName);
+
+  final String nativeName;
+}
+
 sealed class MathStepData {
   const MathStepData();
 }
@@ -338,6 +381,79 @@ final class MathDiscriminant extends MathStepData {
 
   final String value;
   final MathSign? sign;
+}
+
+/// The two numbers of `factor_pair`, which multiply to [product] and add to
+/// [sum].
+final class MathFactorPair extends MathStepData {
+  const MathFactorPair({
+    required this.product,
+    required this.sum,
+    required this.pairs,
+  });
+
+  final String product;
+  final String sum;
+
+  /// The pairs that were tried. The last one works.
+  final List<(String, String)> pairs;
+}
+
+/// The four terms of `split_middle_term`, as the areas of a rectangle with two
+/// rows and two columns.
+final class MathAreaModel extends MathStepData {
+  const MathAreaModel({
+    required this.cells,
+    required this.across,
+    required this.down,
+  });
+
+  /// The areas, row by row.
+  final List<String> cells;
+
+  /// The sides above the columns.
+  final List<String> across;
+
+  /// The sides beside the rows.
+  final List<String> down;
+}
+
+/// What is squared in `factor_difference_of_squares` and
+/// `perfect_square_trinomial`: `2*x` and `5` in `4*x**2 - 25`.
+final class MathSquaredTerms extends MathStepData {
+  const MathSquaredTerms({required this.first, required this.second});
+
+  final String first;
+  final String second;
+}
+
+/// The [square] of `complete_square_both_sides`: that of [half], which is half
+/// of the coefficient [linear].
+final class MathCompletedSquare extends MathStepData {
+  const MathCompletedSquare({
+    required this.linear,
+    required this.half,
+    required this.square,
+  });
+
+  final String linear;
+  final String half;
+  final String square;
+}
+
+/// The diagonals of Sarrus's rule, each one with the product of its entries.
+final class MathDiagonalProducts extends MathStepData {
+  const MathDiagonalProducts({required this.diagonals, required this.products});
+
+  final List<List<String>> diagonals;
+  final List<String> products;
+}
+
+/// The number that `join_constant` takes into `C`.
+final class MathJoinedConstant extends MathStepData {
+  const MathJoinedConstant(this.constant);
+
+  final String constant;
 }
 
 final class MathFreeVariables extends MathStepData {
@@ -455,8 +571,8 @@ final class MathOneSidedLimit extends MathStepData {
 }
 
 /// Why a quotient is infinite in `nonzero_over_zero`: [numerator] is the value
-/// it tends to, [denominator] the expression that tends to 0, and [sign] that
-/// of the quotient next to the point.
+/// it tends to, [denominator] the expression that tends to 0, and [sign] the
+/// sign of [denominator] next to the point.
 final class MathInfiniteQuotient extends MathStepData {
   const MathInfiniteQuotient({
     required this.numerator,
@@ -546,6 +662,14 @@ final class MathDiscontinuityData extends MathStepData {
   const MathDiscontinuityData(this.discontinuity);
 
   final MathDiscontinuity discontinuity;
+}
+
+/// The asymptote `y = slope*x + offset`.
+final class MathObliqueAsymptote extends MathStepData {
+  const MathObliqueAsymptote({required this.slope, required this.offset});
+
+  final String slope;
+  final String offset;
 }
 
 /// What the test of a series looks at. [values] has the numbers of each test:
@@ -1093,14 +1217,20 @@ extension MathSdkTyped on MathSdk {
   }
 
   /// [MathSdk.solveSteps], with the roots and the trace parsed.
+  ///
+  /// With a [method], the steps of [MathSdk.solveMethodSteps].
   (List<String> roots, List<MathStep> steps) solveRootsWithSteps({
     required String equation,
     required String variable,
+    MathQuadraticMethod? method,
   }) {
-    final (result, stepsJson) = solveSteps(
-      equation: equation,
-      variable: variable,
-    );
+    final (result, stepsJson) = method == null
+        ? solveSteps(equation: equation, variable: variable)
+        : solveMethodSteps(
+            equation: equation,
+            variable: variable,
+            method: method.nativeName,
+          );
     return (
       _decodeList(result, 'solveSteps'),
       _decodeSteps(stepsJson, 'solveSteps'),
@@ -1151,22 +1281,34 @@ extension MathSdkTyped on MathSdk {
   }
 
   /// [MathSdk.limitSteps], with the trace parsed into [MathStep]s.
+  ///
+  /// With a [method], the steps of [MathSdk.limitMethodSteps].
   (String result, List<MathStep> steps) limitWithSteps({
     required String expression,
     required String variable,
     required String target,
     int direction = 0,
+    MathLimitMethod? method,
   }) {
-    final (result, stepsJson) = limitSteps(
-      expression: expression,
-      variable: variable,
-      target: target,
-      direction: direction,
-    );
+    final (result, stepsJson) = method == null
+        ? limitSteps(
+            expression: expression,
+            variable: variable,
+            target: target,
+            direction: direction,
+          )
+        : limitMethodSteps(
+            expression: expression,
+            variable: variable,
+            target: target,
+            direction: direction,
+            method: method.nativeName,
+          );
     return (result, _decodeSteps(stepsJson, 'limitSteps'));
   }
 
-  /// [MathSdk.integralSteps], with the trace parsed into [MathStep]s.
+  /// [MathSdk.integralSteps], with the trace parsed into [MathStep]s, or
+  /// [MathSdk.integralMethodSteps] with a [method].
   ///
   /// Throws a [MathSdkDivergentIntegralException], with its own steps, when
   /// the definite integral diverges.
@@ -1175,13 +1317,22 @@ extension MathSdkTyped on MathSdk {
     required String variable,
     String? lowerBound,
     String? upperBound,
+    MathIntegralMethod? method,
   }) {
-    final (result, stepsJson) = integralSteps(
-      expression: expression,
-      variable: variable,
-      lowerBound: lowerBound,
-      upperBound: upperBound,
-    );
+    final (result, stepsJson) = method == null
+        ? integralSteps(
+            expression: expression,
+            variable: variable,
+            lowerBound: lowerBound,
+            upperBound: upperBound,
+          )
+        : integralMethodSteps(
+            expression: expression,
+            variable: variable,
+            lowerBound: lowerBound,
+            upperBound: upperBound,
+            method: method.nativeName,
+          );
     return (result, _decodeSteps(stepsJson, 'integralSteps'));
   }
 
@@ -1216,6 +1367,18 @@ extension MathSdkTyped on MathSdk {
       matrixB: matrixB,
     );
     return (result, _decodeSteps(stepsJson, 'matrixOpSteps'));
+  }
+
+  /// [MathSdk.determinantMethodSteps], with the trace parsed into [MathStep]s.
+  (String result, List<MathStep> steps) determinantWithSteps({
+    required String matrix,
+    required MathDeterminantMethod method,
+  }) {
+    final (result, stepsJson) = determinantMethodSteps(
+      matrix: matrix,
+      method: method.nativeName,
+    );
+    return (result, _decodeSteps(stepsJson, 'determinantMethodSteps'));
   }
 
   /// [MathSdk.odeSolveSeparableSteps], with the trace parsed into
@@ -1299,6 +1462,8 @@ MathStepContext? _decodeStepContext(Object? context, String call, String raw) =>
     };
 
 MathStepData? _decodeStepData(Object? data, String call, String raw) {
+  List<String> texts(List<Object?> values) =>
+      List.unmodifiable(values.cast<String>());
   MathSign sign(String name) =>
       MathSign.values.asNameMap()[name] ??
       (throw _parseError(call, 'a sign', raw));
@@ -1320,8 +1485,58 @@ MathStepData? _decodeStepData(Object? data, String call, String raw) {
     {'symmetry': final String symmetry} => MathSymmetryData(
       _named(MathSymmetry.values, symmetry, call, raw),
     ),
+    {'slope': final String slope, 'offset': final String offset} =>
+      MathObliqueAsymptote(slope: slope, offset: offset),
     {'a': final String a, 'b': final String b, 'c': final String c} =>
       MathCoefficients(a: a, b: b, c: c),
+    {
+      'product': final String product,
+      'sum': final String sum,
+      'pairs': final List<Object?> pairs,
+    } =>
+      MathFactorPair(
+        product: product,
+        sum: sum,
+        pairs: List.unmodifiable([
+          for (final pair in pairs)
+            switch (pair) {
+              [final String first, final String second] => (first, second),
+              _ => throw _parseError(call, 'pairs of numbers', raw),
+            },
+        ]),
+      ),
+    {
+      'cells': final List<Object?> cells,
+      'across': final List<Object?> across,
+      'down': final List<Object?> down,
+    } =>
+      MathAreaModel(
+        cells: texts(cells),
+        across: texts(across),
+        down: texts(down),
+      ),
+    {'first': final String first, 'second': final String second} =>
+      MathSquaredTerms(first: first, second: second),
+    {
+      'linear': final String linear,
+      'half': final String half,
+      'square': final String square,
+    } =>
+      MathCompletedSquare(linear: linear, half: half, square: square),
+    {
+      'diagonals': final List<Object?> diagonals,
+      'products': final List<Object?> products,
+    } =>
+      MathDiagonalProducts(
+        diagonals: List.unmodifiable([
+          for (final diagonal in diagonals)
+            switch (diagonal) {
+              final List<Object?> entries => texts(entries),
+              _ => throw _parseError(call, 'the entries of a diagonal', raw),
+            },
+        ]),
+        products: texts(products),
+      ),
     {'point': final String point, 'position': final String position} =>
       MathSingularPoint(
         point: point,
@@ -1460,6 +1675,7 @@ MathStepData? _decodeStepData(Object? data, String call, String raw) {
             },
         ]),
       ),
+    {'constant': final String constant} => MathJoinedConstant(constant),
     _ => throw _parseError(call, 'known step data', raw),
   };
 }

@@ -29,7 +29,9 @@ native library supports; it only makes the ABI callable from Dart.
 - **Numbers and graphs.** Roots in an interval, definite integrals with the digits
   that are proven right, and points of a curve ready to draw.
 - **Step-by-step traces.** Every symbolic operation can also return the `MathStep`s
-  that led to its result, each with `before`, `after`, and `rule`.
+  that led to its result, each with `before`, `after`, and `rule`. Where there are
+  several methods, such as factoring, completing the square and the quadratic
+  formula, you choose one.
 - **Typed results.** Roots as a `List`, systems as a `Map`, matrices with
   indexed entries, equivalence as a record.
 - **Background isolates.** Async variants of the heavier operations keep the
@@ -174,7 +176,8 @@ Every symbolic operation has a step-by-step variant: `evaluateWithSteps`,
 `solveRootsWithSteps`,
 `solveSystemWithSteps`, `solveNonlinearSystemPairsWithSteps`,
 `limitWithSteps`, `integralWithSteps`,
-`seriesWithSteps`, `matrixOpWithSteps`, `odeSolveSeparableWithSteps`,
+`seriesWithSteps`, `matrixOpWithSteps`, `determinantWithSteps`,
+`odeSolveSeparableWithSteps`,
 `solveInequalityIntervalsWithSteps`, `solveTrigonometricFamiliesWithSteps`,
 `solveTrigonometricIntervalsWithSteps`, `studyFunctionWithSteps`,
 `eigenvaluesOfWithSteps`,
@@ -187,6 +190,33 @@ led there. The raw `*Steps` methods return the trace as JSON.
 elimination with more, or the `method` it is given: `MathSystemMethod.gaussJordan`,
 `cramer`, `elimination` or `substitution`.
 
+### Choosing the method
+
+`solveRootsWithSteps`, `limitWithSteps`, `integralWithSteps` and
+`determinantWithSteps` also take a `method`. The result is the same, and the steps
+are those of the method:
+
+```dart
+final (roots, steps) = sdk.solveRootsWithSteps(
+  equation: 'x^2 + 5*x + 6 = 0',
+  variable: 'x',
+  method: MathQuadraticMethod.factoring,
+);
+steps.first.after;                          // '2*3 = 6, 2 + 3 = 5'
+```
+
+| Call | `method` |
+| --- | --- |
+| `solveRootsWithSteps`, of the second degree | `MathQuadraticMethod.factoring`, `completingSquare`, `quadraticFormula` |
+| `limitWithSteps` | `MathLimitMethod.factoring`, `conjugate`, `highestPower`, `notableLimit`, `lhopital` |
+| `integralWithSteps` | `MathIntegralMethod.substitution`, `byParts`, `partialFractions`, `expansion` |
+| `determinantWithSteps` | `MathDeterminantMethod.sarrus`, `cofactors`, `rowReduction` |
+
+A method that does not solve the problem, such as factoring for `x^2 - 2 = 0`, throws
+`MATHSDK_STATUS_NOT_IMPLEMENTED`. To know which ones to offer, ask for each.
+
+### Values to lay out
+
 Some steps carry values to lay out yourself in `MathStep.data`, a sealed
 `MathStepData`: `MathCoefficients` and `MathDiscriminant` in a quadratic,
 `MathColumnAddition` and `MathColumnSubtraction` for column arithmetic,
@@ -197,9 +227,12 @@ integration by parts, `MathOneSidedLimit` in a limit at the edge of the
 domain and in a definite integral, and `MathSingularPoint` in the latter. In a
 limit there are also `MathLhopital`, `MathInfiniteQuotient`, `MathLimitParts`,
 `MathHighestPower`, `MathSqueezeBounds` and `MathSqueezedLimit`; in the study of
-a function, `MathPointData`, `MathSymmetryData` and `MathDiscontinuityData`; and in
-a series, `MathSeriesTest`; and with matrices, `MathAugmentedMatrix`,
-`MathRowOperation`, `MathDiagonal` and `MathEigenspace`. It is `null` on the rest.
+a function, `MathPointData`, `MathSymmetryData`, `MathDiscontinuityData` and
+`MathObliqueAsymptote`; and in a series, `MathSeriesTest`; and with matrices, `MathAugmentedMatrix`,
+`MathRowOperation`, `MathDiagonal` and `MathEigenspace`. With a chosen method there
+are `MathFactorPair`, `MathAreaModel`, `MathSquaredTerms` and `MathCompletedSquare` in
+a quadratic, `MathDiagonalProducts` in Sarrus's rule, and `MathJoinedConstant` in an
+integral. It is `null` on the rest.
 
 A definite integral that diverges has no result, but it has steps:
 

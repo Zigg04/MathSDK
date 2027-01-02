@@ -1394,6 +1394,7 @@ int main()
              {"log(sqrt(8)*x) = log(2*sqrt(2)*x + 1)", "[]"},
              {"sqrt(3 + 2*sqrt(2))*x + sqrt(x) = (1 + sqrt(2))*x + 2", "[\"4\"]"},
              {"2^(x + 4) = 4^(2*x - 3)", "[\"10/3\"]"},
+             {"4^x = 32*2^(-x)", "[\"5/3\"]"},
              {"(x - 3)*((1/2)^x - 4) = 0", "[\"-2\",\"3\"]"},
              {"sqrt(x) = 1.5", "[\"2.25\"]"},
              {"sqrt(x + 1.5) = x", "[\"1.8228756555323\"]"},
@@ -1941,6 +1942,38 @@ int main()
              {"(x^2 - a)/(x - 1) = 0", "[\"sqrt(a)\",\"-sqrt(a)\"]"},
          }) {
         expect_solve_exact(equation, roots);
+    }
+    for (const auto &[equation, roots] : std::vector<std::pair<const char *, const char *>>{
+             {"x^3 = a", "[\"a**(1/3)\",\"a**(1/3)*(-1/2 + 1/2*I*sqrt(3))\",\"a**(1/3)*(-1/2 - 1/2*I*sqrt(3))\"]"},
+             {"x^3 = -a", "[\"-a**(1/3)\",\"-a**(1/3)*(-1/2 + 1/2*I*sqrt(3))\",\"-a**(1/3)*(-1/2 - 1/2*I*sqrt(3))\"]"},
+             {"a*x^3 = b", "[\"(b/a)**(1/3)\",\"(-1/2 + 1/2*I*sqrt(3))*(b/a)**(1/3)\",\"(-1/2 - 1/2*I*sqrt(3))*(b/a)**(1/3)\"]"},
+             {"x^3 = sqrt(2)", "[\"2**(1/6)\",\"2**(1/6)*(-1/2 + 1/2*I*sqrt(3))\",\"2**(1/6)*(-1/2 - 1/2*I*sqrt(3))\"]"},
+             {"x^3 = 2*sqrt(2)", "[\"sqrt(2)\",\"sqrt(2)*(-1/2 + 1/2*I*sqrt(3))\",\"sqrt(2)*(-1/2 - 1/2*I*sqrt(3))\"]"},
+             {"(x - b - 1)^3 = a",
+              "[\"1 + b + a**(1/3)\",\"1 + b + a**(1/3)*(-1/2 + 1/2*I*sqrt(3))\",\"1 + b + a**(1/3)*(-1/2 - 1/2*I*sqrt(3))\"]"},
+             {"x^4 - a*x = 0", "[\"0\",\"a**(1/3)\",\"a**(1/3)*(-1/2 + 1/2*I*sqrt(3))\",\"a**(1/3)*(-1/2 - 1/2*I*sqrt(3))\"]"},
+             {"(x - b - 1)^4 = a",
+              "[\"1 + b + sqrt(sqrt(a))\",\"1 + b - sqrt(sqrt(a))\",\"1 + b + sqrt(-sqrt(a))\",\"1 + b - sqrt(-sqrt(a))\"]"},
+             // A 0 that only its digits show: sqrt(3 + 2*sqrt(2)) is 1 + sqrt(2).
+             {"x^3 - 3*x^2 + (2 + sqrt(3 + 2*sqrt(2)) - sqrt(2))*x = a",
+              "[\"1 + (a + sqrt(2) - sqrt(3 + 2*sqrt(2)))**(1/3)\","
+              "\"1 + (-1/2 + 1/2*I*sqrt(3))*(a + sqrt(2) - sqrt(3 + 2*sqrt(2)))**(1/3)\","
+              "\"1 + (-1/2 - 1/2*I*sqrt(3))*(a + sqrt(2) - sqrt(3 + 2*sqrt(2)))**(1/3)\"]"},
+         }) {
+        expect_solve_exact(equation, roots);
+    }
+    expect_inequality("x^3 > sqrt(2)", intervals_json({{"2**(1/6)", "oo", false, false}}));
+    {
+        char *result = nullptr;
+        char *steps = nullptr;
+        char *error = nullptr;
+        math_sdk_solve_steps("x^3 = a", "x", &result, &steps, &error);
+        const std::string trace = steps == nullptr ? "" : steps;
+        check(trace.find("\"rule\":\"nth_root_both_sides\"") != std::string::npos, "x^3 = a takes the cube root: " + trace);
+        check(trace.find("\"rule\":\"solve_polynomial\"") == std::string::npos, "x^3 = a needs no formula: " + trace);
+        math_sdk_free_string(result);
+        math_sdk_free_string(steps);
+        math_sdk_free_string(error);
     }
     expect_solve_error("(x^2 - (sqrt(a) + 1)*x + sqrt(a))/(x - 1) = 0", "x", MATHSDK_STATUS_NOT_IMPLEMENTED);
     expect_trace("solve a fraction with a letter", [](char **r, char **s, char **e) {
@@ -2850,7 +2883,7 @@ int main()
     expect_series_contains("1/sin(x)", "x", "0", 4, {"x**(-1) + (1/6)*x + (7/360)*x**3 + O(x**4)"});
     expect_series_contains("1/tan(x)", "x", "0", 6, {"x**(-1) + (-1/3)*x + (-1/45)*x**3 + (-2/945)*x**5 + O(x**6)"});
     expect_series_contains("x**3/sin(x)**3", "x", "0", 5, {"1 + (1/2)*x**2 + (17/120)*x**4 + O(x**5)"});
-    for (const auto *no_expansion : {"sin(1/x)", "atan(1/x)", "sin(x**4 + 1/x)", "sqrt(x**2 + x**3)"}) {
+    for (const auto *no_expansion : {"sin(1/x)", "atan(1/x)", "sin(x**4 + 1/x)", "sqrt(x**2 + x**3)", "acot(sqrt(x))", "acoth(sqrt(x))"}) {
         expect_series_error(no_expansion, "x", "0", 4, MATHSDK_STATUS_NOT_IMPLEMENTED);
     }
     expect_series_error("x", "2", "0", 3, MATHSDK_STATUS_INVALID_ARGUMENT);

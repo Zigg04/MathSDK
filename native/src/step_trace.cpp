@@ -634,6 +634,14 @@ void StepTrace::clear()
     steps_.clear();
 }
 
+bool StepTrace::has(const std::string &rule, std::size_t from) const
+{
+    return from < steps_.size()
+        && std::any_of(steps_.begin() + static_cast<std::ptrdiff_t>(from), steps_.end(), [&](const auto &step) {
+               return step.rule == rule;
+           });
+}
+
 bool StepTrace::empty() const
 {
     return steps_.empty();
@@ -1118,6 +1126,9 @@ void check_coefficient(const Expr &coefficient)
 {
     if (!SymEngine::atoms<SymEngine::Derivative, SymEngine::Subs>(*coefficient).empty()) {
         throw SymEngine::NotImplementedError("a function in the expression has no known derivative");
+    }
+    if (!is_finite_value(coefficient)) {
+        throw SymEngine::NotImplementedError("no expansion in whole powers was found");
     }
 }
 

@@ -137,7 +137,8 @@ Every `*_steps` function writes a JSON array of steps:
 
 `rule` is a stable snake_case name. `operand` is what a step applies to both
 sides, on `subtract_both_sides`, `add_both_sides`, `multiply_both_sides`,
-`divide_both_sides`, `divide_by_cosine`, `divide_by_amplitude` and
+`divide_both_sides`, `complete_square_both_sides`, `divide_by_cosine`,
+`divide_by_amplitude` and
 `raise_both_sides`, where it is the power; the root that `eliminate_root` takes
 out; the definition of the new
 variable, `u = sin(x)`, on `substitution`; the value of a letter, `a = 0`,
@@ -201,6 +202,41 @@ A display string shows the work as a student writes it, so it is not always
 canonical (`2*x + 3 - 3 = 11 - 3`, `sqrt(36*2)`, `(-5)**2 - 4*1*6`) and not
 always valid input for `math_sdk_evaluate` (equations, lists, `0/0`).
 
+### A quadratic by a chosen method
+
+`math_sdk_solve_method_steps` with `"factoring"`, for `x**2 + 5*x + 6 = 0`:
+
+| Rule | From | To | `data` |
+| --- | --- | --- | --- |
+| `factor_pair` | The equation | `2*3 = 6, 2 + 3 = 5` | `product`, `a*c`; `sum`, `b`; `pairs`, the last ones tried, `[["1", "6"], ["2", "3"]]`, with the one that works at the end |
+| `split_middle_term` | The equation | `x**2 + 2*x + 3*x + 6 = 0` | `cells`, the four terms, as the areas of a rectangle of sides `across`, `["x", "2"]`, and `down`, `["x", "3"]`, row by row |
+| `group_terms` | `x**2 + 2*x + 3*x + 6 = 0` | `x*(x + 2) + 3*(x + 2) = 0` | |
+| `common_factor` | `x*(x + 2) + 3*(x + 2) = 0` | `(x + 2)*(x + 3) = 0` | |
+| `factor_difference_of_squares` | `4*x**2 - 25 = 0`, in place of the four above | `(2*x - 5)*(2*x + 5) = 0` | `first` and `second`, `2*x` and `5` |
+| `zero_product` | `(x + 2)*(x + 3) = 0` | `x + 2 = 0, x + 3 = 0` | |
+| `solve_each_equation` | `x + 2 = 0, x + 3 = 0` | `x = -2, x = -3` | |
+
+And with `"completing_square"`, for `x**2 + 6*x - 7 = 0`, once the number is on the
+other side:
+
+| Rule | From | To | `data` |
+| --- | --- | --- | --- |
+| `complete_square_both_sides` | `x**2 + 6*x = 7` | `x**2 + 6*x + 9 = 7 + 9` | `linear`, `6`; `half`, `3`; and `square`, `9`, which is also the `operand` |
+| `perfect_square_trinomial` | `x**2 + 6*x + 9 = 16` | `(x + 3)**2 = 16` | `first` and `second`, `x` and `3` |
+| `square_root_both_sides` | `(x + 3)**2 = 16` | `x + 3 = -sqrt(16), x + 3 = sqrt(16)` | |
+| `solve_each_equation` | `x + 3 = -4, x + 3 = 4` | `x = -7, x = 1` | |
+
+### Sarrus's rule
+
+`math_sdk_determinant_method_steps` with `"sarrus"`, for
+`3;3;2,1,3,0,4,1,5,2,6`:
+
+| Rule | From | To | `data` |
+| --- | --- | --- | --- |
+| `repeat_columns` | `det(Matrix([[2, 1, 3], [0, 4, 1], [5, 2, 6]]))` | The matrix with its first two columns again on the right | `columns`, `3`, how many are on the left of them |
+| `falling_diagonals`, `rising_diagonals` | `2*4*6 + 1*1*5 + 3*0*2` | `53` | `diagonals`, the entries of each one, and `products`, `["48", "5", "0"]` |
+| `subtract_diagonals` | `53 - 64` | `-11` | |
+
 ### Rows of a matrix
 
 A system with three or more variables, one without a unique solution, an inverse
@@ -236,7 +272,7 @@ for an eigenvalue that is a decimal.
 | `y_intercept`, `local_maximum`, `local_minimum`, `inflection_point` | The function | Its value, with the point `x`, `y` in `data` |
 | `x_intercepts` | `f(x) = 0` | `x = 0, x = 3` or `EmptySet` |
 | `discontinuity` | The function | The limit from each side, with `x`, `kind`, `left` and `right` in `data` |
-| `vertical_asymptote`, `horizontal_asymptote`, `oblique_asymptote` | A limit and its value | `x = 1`, `y = 2`, `y = x + 2` |
+| `vertical_asymptote`, `horizontal_asymptote`, `oblique_asymptote` | A limit and its value | `x = 1`, `y = 2`, `y = x + 2`; the oblique one with its `slope` and `offset`, `1` and `2`, in `data` |
 | `first_derivative`, `second_derivative` | `Derivative(f, x)` | The derivative |
 | `monotonicity`, `concavity` | The derivative | Where it is positive, with the table of signs in `data` |
 
@@ -286,12 +322,14 @@ and to the value itself at the end. `(exp(x) - 1 - x)/x**2` at `0` is
 | Rule | What it does | `operand` or `data` |
 | --- | --- | --- |
 | `indeterminate_form` | Says why the value cannot be read yet: `0/0`, `1**oo`. | |
-| `nonzero_over_zero` | `1/(x - 2)` at `2` from the right is `oo`. | `numerator` and `denominator`; `sign`, `-1` or `1`, that of the quotient next to the point. |
+| `nonzero_over_zero` | `1/(x - 2)` at `2` from the right is `oo`. | `numerator` and `denominator`; `sign`, `-1` or `1`, that of `denominator` next to the point. |
 | `limit_of_each_part` | The value from those of its parts, `3` from `(3 + x**(-2))/(1 - 5*x**(-2))` at `oo`. | `parts`, a list of `expression` and `value`. |
 | `divide_by_highest_power` | Divides above and below. | `power`, such as `x**2`. |
 | `multiply_by_conjugate`, `difference_of_squares` | Takes a root out of a difference. | `operand` is the conjugate, `2 + sqrt(x + 4)`. |
 | `lhopital_rule` | Differentiates above and below. | `numerator`, `denominator`, `numerator_derivative` and `denominator_derivative`. |
 | `product_as_quotient` | `x*log(x)` as `log(x)/(x**(-1))`. | |
+| `form_notable_limits` | `sin(3*x)/x` as `(sin(3*x)/(3*x))*3`. Only with the method `"notable_limit"`. | |
+| `notable_limit` | `1` for `sin(x)/x`. After `form_notable_limits`, the limit of each part: `E` for `(1 + 2/x)**(x/2)`. | |
 | `power_as_exponential` | `x**x` as `exp(x*log(x))`. The next steps are the limit of the exponent. | |
 | `squeeze_bounds`, `squeeze_theorem` | A bounded factor times one that tends to 0. | `bounded`, `bound`, `lower` and `upper`; then `lower`, `upper` and `value`. |
 
@@ -304,6 +342,17 @@ and to the value itself at the end. `(exp(x) - 1 - x)/x**2` at `0` is
 `factorial(x)/factorial(x - 2)` is `x*(x - 1)`. `expand_factorial` writes the
 larger one until the smaller one, `x*(x - 1)*factorial(x - 2)/factorial(x - 2)`,
 with the condition `x >= 2` in `operand`, and `cancel_common_factor` cancels it.
+
+### The constant of an integral
+
+With a chosen method, an antiderivative can differ from the one that
+`math_sdk_integral` returns in a number. The last step is then `join_constant`, and
+the number is in `data`:
+
+```json
+{"rule": "join_constant", "before": "(1/3)*x**3 + x**2 + x + C",
+ "after": "(1/3)*(x + 1)**3 + C", "data": {"constant": "-1/3"}}
+```
 
 ### An integral that diverges
 

@@ -47,9 +47,11 @@ void collect_even_powers(const Expr &expr, const Expr &atom, SymEngine::map_basi
     }
 }
 
-// Without the terms in x whose coefficient is 0 but is not written as one, such
-// as log(4) - 2*log(2).
-Expr without_hidden_zeros(const Expr &sum, const Var &x)
+namespace
+{
+
+template <typename IsPart>
+Expr without_zero_coefficients(const Expr &sum, const IsPart &is_variable)
 {
     if (!SymEngine::is_a<SymEngine::Add>(*sum)) {
         return sum;
@@ -59,7 +61,7 @@ Expr without_hidden_zeros(const Expr &sum, const Var &x)
         Expr coefficient = SymEngine::one;
         Expr rest = SymEngine::one;
         for (const auto &factor : SymEngine::is_a<SymEngine::Mul>(*term) ? term->get_args() : SymEngine::vec_basic{term}) {
-            auto &part = SymEngine::has_symbol(*factor, *x) ? rest : coefficient;
+            auto &part = is_variable(factor) ? rest : coefficient;
             part = SymEngine::mul(part, factor);
         }
         const auto found = coefficients.emplace(rest, SymEngine::zero).first;
@@ -72,6 +74,26 @@ Expr without_hidden_zeros(const Expr &sum, const Var &x)
         }
     }
     return left;
+}
+
+} // namespace
+
+// Without the terms in x whose coefficient is 0 but is not written as one, such
+// as log(4) - 2*log(2).
+Expr without_hidden_zeros(const Expr &sum, const Var &x)
+{
+    return without_zero_coefficients(sum, [&](const Expr &factor) { return SymEngine::has_symbol(*factor, *x); });
+}
+
+Expr without_hidden_zeros(const Expr &sum)
+{
+    if (SymEngine::is_a_Number(*sum)) {
+        return sum;
+    }
+    if (SymEngine::free_symbols(*sum).empty()) {
+        return is_zero_to_100_digits(sum) ? Expr(SymEngine::zero) : sum;
+    }
+    return without_zero_coefficients(sum, [](const Expr &factor) { return !SymEngine::free_symbols(*factor).empty(); });
 }
 
 // -2.0 as -2 when it is a zero of the polynomial, which rational_root does not

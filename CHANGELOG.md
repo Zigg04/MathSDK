@@ -2,6 +2,53 @@
 
 All notable changes to MathSDK are documented in this file.
 
+## [0.10.0] - 2027-01-01
+
+### Added
+
+- `math_sdk_solve_method_steps`: the steps of an equation of the second degree by
+  `"factoring"`, `"completing_square"` or `"quadratic_formula"`. New step rules:
+  `factor_pair`, `split_middle_term`, `group_terms`, `factor_difference_of_squares`,
+  `solve_each_equation`, `complete_square_both_sides` and
+  `perfect_square_trinomial`. Their `data` has what it takes to draw them: the pairs
+  of numbers that were tried, and the rectangle of four areas.
+- `math_sdk_determinant_method_steps`: the steps of a determinant by `"sarrus"`,
+  `"cofactors"` or `"row_reduction"`. New step rules: `repeat_columns`,
+  `falling_diagonals`, `rising_diagonals` and `subtract_diagonals`.
+- `math_sdk_limit_method_steps`: the steps of an indeterminate form by
+  `"factoring"`, `"conjugate"`, `"highest_power"`, `"notable_limit"` or
+  `"lhopital"`. New step rule: `form_notable_limits`, from `sin(3*x)/x` to
+  `(sin(3*x)/(3*x))*3`.
+- `math_sdk_integral_method_steps`: the steps of an integral by `"substitution"`,
+  `"by_parts"`, `"partial_fractions"` or `"expansion"`. New step rule:
+  `join_constant`, when the method leads to an antiderivative that differs in a
+  number.
+- `compare_mpmath.py` checks the steps of a chosen method one by one.
+
+### Fixed
+
+- `solve` of a cubic that is a cube plus a constant gave a false answer when the
+  constant was not rational: `x**3 = a` and `x**3 = sqrt(2)` had 0 as a solution,
+  and `x**4 = a*x` was missing three. `x**3 = a` is now `a**(1/3)` and its two
+  complex companions. Also when the 0 that makes it a cube is only seen in digits,
+  as in `sqrt(3 + 2*sqrt(2)) - 1 - sqrt(2)`, and in quartics.
+- `solve` of `(x - b - 1)**4 = a`, and of other quartics with sums of letters or of
+  radicals as coefficients, did not end.
+- `solve_inequality` with such a cubic, `x**3 > sqrt(2)`, which was not
+  implemented.
+- `4**x = 32*2**(-x)` is `5/3`, and no longer `log(32**(1/3))/log(2)`.
+- `series` of what has no expansion in whole powers next to an inverse function,
+  such as `acot(sqrt(x))` or `acsch(x)` at `0`, is `MATHSDK_STATUS_NOT_IMPLEMENTED`.
+  It was `MATHSDK_STATUS_DIVISION_BY_ZERO` or `MATHSDK_STATUS_DOMAIN_ERROR`.
+
+### Changed
+
+- The steps of `x**3 = a` and `x**4 = a` isolate the power and take the root of
+  both sides, `nth_root_both_sides`, where there was a single `solve_polynomial`.
+- The roots of a quadratic join their square roots: `x*(3*x + 3) = 4` is
+  `-1/2 + (1/6)*sqrt(57)`, where it was `-1/2 + (1/6)*sqrt(3)*sqrt(19)`. Also in the
+  steps, and in the bounds of inequalities and domains.
+
 ## [0.9.0] - 2027-01-01
 
 ### Added

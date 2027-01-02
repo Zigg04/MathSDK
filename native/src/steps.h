@@ -61,6 +61,7 @@ public:
     void clear();
     bool empty() const;
     std::size_t size() const;
+    bool has(const std::string &rule, std::size_t from = 0) const;
     std::string to_json() const;
 
 private:
@@ -321,6 +322,7 @@ std::optional<Expr> limit_value(const Expr &f, const Var &x, const Expr &target,
 // Made of functions that are continuous where they have a value, and with one
 // at the target in every part.
 bool is_continuous_at(const Expr &f, const Var &x, const Expr &target);
+enum class LimitMethod { any, factoring, conjugate, highest_power, notable_limit, lhopital };
 // With the steps of class: parts, squeeze, conjugate and L'Hopital's rule. False,
 // and no steps, when they do not lead to `value`. `told_side` is the one written.
 bool trace_limit_by_rules(
@@ -330,7 +332,8 @@ bool trace_limit_by_rules(
     int side,
     int told_side,
     const Expr &value,
-    StepTrace &trace
+    StepTrace &trace,
+    LimitMethod method = LimitMethod::any
 );
 bool notable_limit(
     const Expr &f,
@@ -485,6 +488,7 @@ void trace_real_domain(
 bool is_root_of(const Expr &expr, const Var &x);
 std::vector<Expr> readable_roots(const Expr &poly, const Var &u);
 Expr without_hidden_zeros(const Expr &sum, const Var &x);
+Expr without_hidden_zeros(const Expr &sum);
 std::string equation_str(const Expr &lhs, const Expr &rhs);
 
 std::pair<Expr, Expr> sides(const std::string &equation);
@@ -683,13 +687,17 @@ bool factor_polynomial_roots(
     StepTrace *trace
 );
 
+enum class QuadraticMethod { any, factoring, completing_square, formula };
+
+// Throws NotImplementedError when the quadratic does not have the chosen method.
 void trace_solve(
     const std::string &equation,
     const Var &x,
     const Expr &zero_form,
     const std::vector<Expr> &roots,
     StepTrace &trace,
-    bool verify = true
+    bool verify = true,
+    QuadraticMethod method = QuadraticMethod::any
 );
 
 void verify_roots(
@@ -726,6 +734,9 @@ void trace_row_reduction(
 );
 
 Expr trace_determinant(const SymEngine::DenseMatrix &matrix, StepTrace &trace);
+enum class DeterminantMethod { sarrus, cofactors, row_reduction };
+// Throws NotImplementedError when the matrix does not have the chosen method.
+Expr trace_determinant_by(DeterminantMethod method, const SymEngine::DenseMatrix &matrix, StepTrace &trace);
 bool rational_entries(const SymEngine::DenseMatrix &matrix);
 std::string typed_equations(const std::vector<std::string> &equations);
 // The three below write a step for each row operation, and need rational entries.

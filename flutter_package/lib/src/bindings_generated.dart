@@ -558,6 +558,84 @@ class MathSdkBindings {
         )
       >();
 
+  /// `math_sdk_solve` with the steps of a chosen `method` for an equation of the
+  /// second degree: `"factoring"`, `"completing_square"` or `"quadratic_formula"`.
+  /// The roots are those of `math_sdk_solve`. One that is not of the second degree,
+  /// once its denominators are cleared, is MATHSDK_STATUS_NOT_IMPLEMENTED, and so is
+  /// one that the method does not solve: factoring is for rational roots, or for
+  /// letters such as those of `x**2 - a**2 = 0`, and there is no square to complete
+  /// without a term in `x`.
+  ///
+  /// Factoring has these steps:
+  /// - `factor_pair`, from `x**2 + 5*x + 6 = 0` to `2*3 = 6, 2 + 3 = 5`: two numbers
+  ///   that multiply to `data.product`, `a*c`, and add to `data.sum`, `b`.
+  ///   `data.pairs` has the last ones that were tried, and the one that works at the
+  ///   end.
+  /// - `split_middle_term`, to `x**2 + 2*x + 3*x + 6 = 0`. `data.cells` are its four
+  ///   terms, the areas of a rectangle with the sides `data.across` and `data.down`,
+  ///   `x` and `2` by `x` and `3`, row by row.
+  /// - `group_terms`, to `x*(x + 2) + 3*(x + 2) = 0`, and `common_factor`, to
+  ///   `(x + 2)*(x + 3) = 0`.
+  /// - `factor_difference_of_squares` in place of those, from `4*x**2 - 25 = 0` to
+  ///   `(2*x - 5)*(2*x + 5) = 0`, with `2*x` and `5` in `data.first` and
+  ///   `data.second`.
+  /// - `zero_product`, to `x + 2 = 0, x + 3 = 0`, and `solve_each_equation`, to
+  ///   `x = -2, x = -3`.
+  ///
+  /// Completing the square has these:
+  /// - `complete_square_both_sides`, from `x**2 + 6*x = 7` to
+  ///   `x**2 + 6*x + 9 = 7 + 9`: adds `operand`, the square of half the coefficient
+  ///   of `x`, with `6`, `3` and `9` in `data.linear`, `data.half` and
+  ///   `data.square`.
+  /// - `perfect_square_trinomial`, from `x**2 + 6*x + 9 = 16` to `(x + 3)**2 = 16`,
+  ///   with `x` and `3` in `data.first` and `data.second`.
+  /// - `square_root_both_sides`, to `x + 3 = -sqrt(16), x + 3 = sqrt(16)`, and
+  ///   `solve_each_equation`, from `x + 3 = -4, x + 3 = 4` to `x = -7, x = 1`.
+  MathSdkStatus math_sdk_solve_method_steps(
+    ffi.Pointer<ffi.Char> equation,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Char> method,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_solve_method_steps(
+        equation,
+        variable,
+        method,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_solve_method_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_solve_method_steps');
+  late final _math_sdk_solve_method_steps = _math_sdk_solve_method_stepsPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
   /// Writes `{"x": "2", "y": "1"}`. A system without a unique solution, or with
   /// more or fewer equations than variables, is row reduced when its
   /// coefficients are rational: with infinitely many solutions each free
@@ -895,6 +973,72 @@ class MathSdkBindings {
         )
       >();
 
+  /// `math_sdk_limit` with the steps of a chosen `method` for its indeterminate
+  /// form: `"factoring"`, `"conjugate"`, `"highest_power"`, `"notable_limit"` or
+  /// `"lhopital"`. The method comes first, and the others may finish what it leaves,
+  /// except for L'Hopital's rule, which is only used when it is the one chosen. A
+  /// limit that does not need the method, as that of `x**2` at `2`, or does not have
+  /// it, is MATHSDK_STATUS_NOT_IMPLEMENTED.
+  ///
+  /// The notable limits are those of `sin(u)/u`, `tan(u)/u`, `asin(u)/u`,
+  /// `atan(u)/u`, `(exp(u) - 1)/u`, `(a**u - 1)/u`, `log(1 + u)/u` and
+  /// `(1 - cos(u))/u**2` when `u` tends to 0, and that of `(1 + u)**(1/u)`, which is
+  /// `E`. `form_notable_limits` writes the expression with them, from `sin(3*x)/x`
+  /// to `(sin(3*x)/(3*x))*3`; `notable_limit` gives the limit of each one, and
+  /// `limit_of_each_part` puts them together.
+  MathSdkStatus math_sdk_limit_method_steps(
+    ffi.Pointer<ffi.Char> expression,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Char> target,
+    int direction,
+    ffi.Pointer<ffi.Char> method,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_limit_method_steps(
+        expression,
+        variable,
+        target,
+        direction,
+        method,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_limit_method_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Int,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_limit_method_steps');
+  late final _math_sdk_limit_method_steps = _math_sdk_limit_method_stepsPtr
+      .asFunction<
+        int Function(
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Char>,
+          int,
+          ffi.Pointer<ffi.Char>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          ffi.Pointer<ffi.Pointer<ffi.Char>>,
+        )
+      >();
+
   /// Writes an antiderivative and `+ C` when both bounds are null, and a value
   /// otherwise. A bound may be `oo` or `-oo`, or a point where the integrand is
   /// undefined, such as `0` for `log(x)`: the steps then have a limit of the
@@ -1040,6 +1184,74 @@ class MathSdkBindings {
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
         )
       >();
+
+  /// `math_sdk_integral` with the steps of a chosen `method`: `"substitution"`,
+  /// `"by_parts"`, `"partial_fractions"` or `"expansion"`, which multiplies out a
+  /// polynomial of up to 7 terms. The method is for the integrand, or for the terms of
+  /// a sum that have it, and the integrals it leads to are done as in
+  /// `math_sdk_integral_steps`. One without the method is
+  /// MATHSDK_STATUS_NOT_IMPLEMENTED, and so is substitution for what comes from the
+  /// table, such as `x**3` or `sin(x)`. Substitution always names its variable with
+  /// `change_variable`: `u = 2*x + 1` for `(2*x + 1)**5`.
+  ///
+  /// The result is that of `math_sdk_integral`. A method can lead to an
+  /// antiderivative that differs from it in a number, and then the last step is
+  /// `join_constant`, from `(1/3)*x**3 + x**2 + x + C` to `(1/3)*(x + 1)**3 + C`,
+  /// with that number, `-1/3`, in `data.constant`. An integral that diverges has no
+  /// steps here.
+  MathSdkStatus math_sdk_integral_method_steps(
+    ffi.Pointer<ffi.Char> expression,
+    ffi.Pointer<ffi.Char> variable,
+    ffi.Pointer<ffi.Char> lower_bound,
+    ffi.Pointer<ffi.Char> upper_bound,
+    ffi.Pointer<ffi.Char> method,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_integral_method_steps(
+        expression,
+        variable,
+        lower_bound,
+        upper_bound,
+        method,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_integral_method_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_integral_method_steps');
+  late final _math_sdk_integral_method_steps =
+      _math_sdk_integral_method_stepsPtr
+          .asFunction<
+            int Function(
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            )
+          >();
 
   /// Writes the value of a definite integral in decimals, also when it has no
   /// elementary antiderivative: `{"value":"0.746824132812","digits":12}` for
@@ -1320,6 +1532,58 @@ class MathSdkBindings {
           ffi.Pointer<ffi.Pointer<ffi.Char>>,
         )
       >();
+
+  /// The determinant of `math_sdk_matrix_op` with the steps of a chosen `method`:
+  /// `"sarrus"` for a 3x3 matrix, `"cofactors"` for a 3x3 or 4x4 one, and
+  /// `"row_reduction"` for rational entries, from 2x2 to 10x10. Any other matrix is
+  /// MATHSDK_STATUS_NOT_IMPLEMENTED.
+  ///
+  /// Sarrus's rule has these steps: `repeat_columns`, from `det(Matrix([[2, 1, 3],
+  /// ...]))` to the matrix with its first two columns again on the right of
+  /// `data.columns`; `falling_diagonals`, from `2*4*6 + 1*1*5 + 3*0*2` to `53`, and
+  /// `rising_diagonals`, with the entries of each one in `data.diagonals` and their
+  /// products in `data.products`; and `subtract_diagonals`, from `53 - 64` to `-11`.
+  MathSdkStatus math_sdk_determinant_method_steps(
+    ffi.Pointer<ffi.Char> matrix,
+    ffi.Pointer<ffi.Char> method,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_result,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_steps,
+    ffi.Pointer<ffi.Pointer<ffi.Char>> out_error,
+  ) {
+    return MathSdkStatus.fromValue(
+      _math_sdk_determinant_method_steps(
+        matrix,
+        method,
+        out_result,
+        out_steps,
+        out_error,
+      ),
+    );
+  }
+
+  late final _math_sdk_determinant_method_stepsPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.UnsignedInt Function(
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            ffi.Pointer<ffi.Pointer<ffi.Char>>,
+          )
+        >
+      >('math_sdk_determinant_method_steps');
+  late final _math_sdk_determinant_method_steps =
+      _math_sdk_determinant_method_stepsPtr
+          .asFunction<
+            int Function(
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Char>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+              ffi.Pointer<ffi.Pointer<ffi.Char>>,
+            )
+          >();
 
   /// Eigenvalues and eigenvectors of a square matrix up to 8x8 with rational
   /// entries; a decimal is read as a fraction. For `2;2;2,1,1,2`:

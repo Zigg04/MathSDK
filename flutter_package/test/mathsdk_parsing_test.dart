@@ -639,6 +639,156 @@ void main() {
       expect(substituted.after, 'x - (-2*x + 5) = 1');
     });
 
+    test('a quadratic equation shows the steps of the method asked for', () {
+      List<MathStep> steps(String equation, MathQuadraticMethod method) {
+        final (roots, steps) = sdk.solveRootsWithSteps(
+          equation: equation,
+          variable: 'x',
+          method: method,
+        );
+        expect(roots, sdk.solveRoots(equation: equation, variable: 'x'));
+        return steps;
+      }
+
+      final factored = steps(
+        'x^2 + 5*x + 6 = 0',
+        MathQuadraticMethod.factoring,
+      );
+      final pair = factored[0].data! as MathFactorPair;
+      expect((pair.product, pair.sum), ('6', '5'));
+      expect(pair.pairs, [('1', '6'), ('2', '3')]);
+      final area = factored[1].data! as MathAreaModel;
+      expect(area.cells, ['x**2', '2*x', '3*x', '6']);
+      expect(area.across, ['x', '2']);
+      expect(area.down, ['x', '3']);
+
+      final difference =
+          steps('4*x^2 - 25 = 0', MathQuadraticMethod.factoring)
+                  .firstWhere(
+                    (step) => step.rule == 'factor_difference_of_squares',
+                  )
+                  .data!
+              as MathSquaredTerms;
+      expect((difference.first, difference.second), ('2*x', '5'));
+
+      final completed = steps(
+        'x^2 + 6*x = 7',
+        MathQuadraticMethod.completingSquare,
+      ).first;
+      expect(completed.operand, '9');
+      final square = completed.data! as MathCompletedSquare;
+      expect((square.linear, square.half, square.square), ('6', '3', '9'));
+
+      expect(
+        steps(
+          'x^2 + 5*x + 6 = 0',
+          MathQuadraticMethod.quadraticFormula,
+        ).map((step) => step.rule),
+        contains('quadratic_formula'),
+      );
+      expect(
+        () => steps('x^2 + x = 1', MathQuadraticMethod.factoring),
+        throwsA(
+          isA<MathSdkException>().having(
+            (e) => e.status,
+            'status',
+            MathSdkStatus.MATHSDK_STATUS_NOT_IMPLEMENTED,
+          ),
+        ),
+      );
+    });
+
+    test('a determinant shows the steps of the method asked for', () {
+      for (final method in MathDeterminantMethod.values) {
+        final (result, steps) = sdk.determinantWithSteps(
+          matrix: '3;3;2,1,3,0,4,1,5,2,6',
+          method: method,
+        );
+        expect(result, '-11', reason: '$method');
+        expect(steps.last.after, '-11', reason: '$method');
+      }
+      final (_, steps) = sdk.determinantWithSteps(
+        matrix: '3;3;2,1,3,0,4,1,5,2,6',
+        method: MathDeterminantMethod.sarrus,
+      );
+      expect((steps.first.data! as MathAugmentedMatrix).columns, 3);
+      final falling = steps[1].data! as MathDiagonalProducts;
+      expect(falling.diagonals, [
+        ['2', '4', '6'],
+        ['1', '1', '5'],
+        ['3', '0', '2'],
+      ]);
+      expect(falling.products, ['48', '5', '0']);
+    });
+
+    test('a limit and an integral show the steps of the method asked for', () {
+      for (final (expression, target, method, rule) in [
+        ('(x^2 - 4)/(x - 2)', '2', MathLimitMethod.factoring, 'factor'),
+        (
+          '(sqrt(x + 1) - 1)/x',
+          '0',
+          MathLimitMethod.conjugate,
+          'multiply_by_conjugate',
+        ),
+        (
+          '(2*x + 1)/(x - 3)',
+          'oo',
+          MathLimitMethod.highestPower,
+          'divide_by_highest_power',
+        ),
+        ('sin(3*x)/x', '0', MathLimitMethod.notableLimit, 'notable_limit'),
+        ('sin(3*x)/x', '0', MathLimitMethod.lhopital, 'lhopital_rule'),
+      ]) {
+        final (result, steps) = sdk.limitWithSteps(
+          expression: expression,
+          variable: 'x',
+          target: target,
+          method: method,
+        );
+        expect(
+          result,
+          sdk.limit(expression: expression, variable: 'x', target: target),
+        );
+        expect(steps.map((step) => step.rule), contains(rule));
+      }
+
+      for (final (expression, method, rule) in [
+        ('(2*x + 1)^5', MathIntegralMethod.substitution, 'change_variable'),
+        ('x*exp(x)', MathIntegralMethod.byParts, 'integration_by_parts'),
+        (
+          '1/(x^2 - 1)',
+          MathIntegralMethod.partialFractions,
+          'partial_fractions',
+        ),
+        ('(x + 1)^2', MathIntegralMethod.expansion, 'expand'),
+      ]) {
+        final (result, steps) = sdk.integralWithSteps(
+          expression: expression,
+          variable: 'x',
+          method: method,
+        );
+        expect(result, sdk.integral(expression: expression, variable: 'x'));
+        expect(steps.map((step) => step.rule), contains(rule));
+        expect(steps.last.after, result);
+      }
+      final (_, expanded) = sdk.integralWithSteps(
+        expression: '(x + 1)^2',
+        variable: 'x',
+        method: MathIntegralMethod.expansion,
+      );
+      expect((expanded.last.data! as MathJoinedConstant).constant, '-1/3');
+      expect(
+        () => sdk.integralWithSteps(
+          expression: '1/(2*x - 1)^2',
+          variable: 'x',
+          lowerBound: '0',
+          upperBound: '1',
+          method: MathIntegralMethod.substitution,
+        ),
+        throwsA(isA<MathSdkException>()),
+      );
+    });
+
     test('solveNonlinearSystemPairs lists every pair', () {
       expect(
         sdk.solveNonlinearSystemPairs(
@@ -987,6 +1137,18 @@ void main() {
           'signs',
           [MathSign.positive, MathSign.negative, MathSign.positive],
         ),
+      );
+    });
+
+    test('studyFunctionWithSteps gives the slope of an oblique asymptote', () {
+      final (_, steps) = sdk.studyFunctionWithSteps(
+        expression: '(2*x^2 - 3*x + 1)/x',
+      );
+      expect(
+        dataOf(steps, 'oblique_asymptote'),
+        isA<MathObliqueAsymptote>()
+            .having((data) => data.slope, 'slope', '2')
+            .having((data) => data.offset, 'offset', '-3'),
       );
     });
 

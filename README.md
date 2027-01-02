@@ -37,7 +37,10 @@ answer. MathSDK answers only what it can check; the rest is
 - Points of a curve, ready to draw
 - Equivalence of two expressions, including the values where only one of them
   is defined
-- A step-by-step trace for every symbolic operation
+- A step-by-step trace for every symbolic operation, by the method you choose where
+  there are several: factoring, completing the square or the quadratic formula,
+  Sarrus's rule or cofactors, and the ways to do a limit, an integral or a linear
+  system
 - A stable, exception-free C ABI that any language with a C FFI can call
 
 ## Quick start (Flutter)
@@ -121,6 +124,10 @@ opened through the platform's own dynamic-library APIs (e.g. Dart's
 | `math_sdk_prime_factors` | Prime factorization of an integer from 1 to 10¹². |
 | `math_sdk_divide_polynomials` | Quotient and remainder of two polynomials, with the layout of the long division in the steps. |
 | `math_sdk_solve_linear_system_method_steps` | The steps of a system by `gauss_jordan` or `cramer`, or, with two equations in two variables, by `elimination` or `substitution`. |
+| `math_sdk_solve_method_steps` | The steps of an equation of the second degree by `factoring`, `completing_square` or `quadratic_formula`. |
+| `math_sdk_limit_method_steps` | The steps of an indeterminate form by `factoring`, `conjugate`, `highest_power`, `notable_limit` or `lhopital`. |
+| `math_sdk_integral_method_steps` | The steps of an integral by `substitution`, `by_parts`, `partial_fractions` or `expansion`. |
+| `math_sdk_determinant_method_steps` | The steps of a determinant by `sarrus`, `cofactors` or `row_reduction`. |
 | `math_sdk_*_steps` | A step-by-step variant of each of these operations (`substitute`, `derivative`, `implicit_derivative`, `solve`, `solve_parametric`, `solve_linear_system`, `solve_nonlinear_system`, `solve_inequality`, `solve_trigonometric_inequality`, `solve_trigonometric`, `study`, `limit`, `integral`, `series`, `matrix_op`, `eigen`, `ode_solve_separable`, `ode_solve`, `series_convergence`, `prime_factors`, `divide_polynomials`) that returns the same result plus a JSON array of `{before, after, rule}` steps. |
 | `math_sdk_equivalent` | Whether two expressions take the same value where both are defined, and the values where only one of them is defined. |
 | `math_sdk_free_string` | Releases a string returned by any of the above. |
@@ -192,12 +199,13 @@ python native\tests\check_coverage.py
 python native\tests\compare_mpmath.py --case solve "x**2/x = 0" x
 ```
 
-It asks for about 1,200 random answers and checks each one numerically, without
+It asks for about 1,400 random answers and checks each one numerically, without
 MathSDK: that every solution solves the equation as it was typed and that none
 is missing. It takes about a minute and exits with 1 when an answer is false,
 misses a solution, crashes or hangs. `unsolved` counts
 `MATHSDK_STATUS_NOT_IMPLEMENTED`, and `unchecked` the answers it could not
-decide. It does not check the steps, only that they come with the same result.
+decide. It checks the steps of a chosen method one by one; of the others, only that
+they come with the same result.
 Run it with `--self-test` after changing the script.
 
 Android, repeated for each ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`):

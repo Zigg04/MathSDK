@@ -148,6 +148,31 @@ mathsdk_change_symengine(
   "(            rational_class a[(]0[)], f[(]r, den[)];\n)"
   "            mathsdk::check_size(mp_get_d(num) / mp_get_d(den), 1000, \"polygamma\");\n\\1"
 )
+# The cube root in Cardano's formula is that of 0 when delta0 is 0, and then the
+# formula divides by it: x**3 = a had 0 as its solution. The coefficients come
+# unexpanded, which hides that 0 and never ends for (x - b - 1)**4 = a.
+mathsdk_change_symengine(
+  solve.cpp
+  "(#include <symengine/solve.h>)" "\\1\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/native/src/triple_center_cubic.h\""
+  "(    auto b = )(div[(]coeffs.2., a[)])(, c = )(div[(]coeffs.1., a[)])(, d = )(div[(]coeffs.0., a[)])"
+  "\\1expand(\\2)\\3expand(\\4)\\5expand(\\6)"
+  "(auto delta0 = )(sub[^;]*);" "\\1mathsdk::without_hidden_zeros(expand(\\2));"
+  "(auto delta1\n            = )(add[^;]*);" "\\1expand(\\2);"
+  "(        )(} else {\n            auto temp = sqrt[(])"
+  "\\1} else if (eq(*delta0, *zero)) {
+            auto roots = mathsdk::triple_center_roots(b, expand(div(neg(delta1), i27)));
+            root1 = roots[0];
+            root2 = roots[1];
+            root3 = roots[2];
+        \\2"
+  "(auto a = )(div[(]coeffs.3., lc[)])(, b = )(div[(]coeffs.2., lc[)])(, c = )(div[(]coeffs.1., lc[)])(,\n *d = )(div[(]coeffs.0., lc[)])"
+  "\\1expand(\\2)\\3expand(\\4)\\5expand(\\6)\\7expand(\\8)"
+  "(auto e = )(sub[^;]*);" "\\1expand(\\2);"
+  "(auto ff = )(sub[^;]*);" "\\1mathsdk::without_hidden_zeros(expand(\\2));"
+  "(auto g = )(sub[^;]*);" "\\1expand(\\2);"
+  "sub[(]([^,]*), aby4[)]" "add(\\1, neg(aby4))"
+  "neg[(]aby4[)]" "expand(neg(aby4))"
+)
 set_target_properties(symengine PROPERTIES SOURCES "${MATHSDK_SYMENGINE_SOURCES}")
 set(MATHSDK_BOOST_USER_CONFIG BOOST_USER_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/native/src/boost_user_config.h")
 target_compile_definitions(symengine PRIVATE ${MATHSDK_BOOST_USER_CONFIG})
@@ -323,4 +348,9 @@ if(MATHSDK_BUILD_TESTS)
   target_compile_features(differential_equations_test PRIVATE cxx_std_17)
   target_link_libraries(differential_equations_test PRIVATE mathsdk)
   add_test(NAME differential_equations_test COMMAND differential_equations_test)
+
+  add_executable(chosen_methods_test native/tests/chosen_methods_test.cpp)
+  target_compile_features(chosen_methods_test PRIVATE cxx_std_17)
+  target_link_libraries(chosen_methods_test PRIVATE mathsdk)
+  add_test(NAME chosen_methods_test COMMAND chosen_methods_test)
 endif()

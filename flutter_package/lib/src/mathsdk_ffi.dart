@@ -980,6 +980,25 @@ final class MathSdk {
     ),
   );
 
+  /// [solve] for an equation of the second degree, plus a JSON trace of
+  /// [method]: `factoring`, `completing_square` or `quadratic_formula`.
+  (String result, String stepsJson) solveMethodSteps({
+    required String equation,
+    required String variable,
+    required String method,
+  }) => _withSteps(
+    [equation, variable, method],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_solve_method_steps(
+          args[0],
+          args[1],
+          args[2],
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
+  );
+
   /// [solveLinearSystem], plus a JSON trace of Gauss-Jordan elimination with
   /// three or more variables and rational coefficients, or when the solution is
   /// not unique, and of Cramer's rule otherwise.
@@ -1056,6 +1075,29 @@ final class MathSdk {
     ),
   );
 
+  /// [limit], plus a JSON trace of [method]: `factoring`, `conjugate`,
+  /// `highest_power`, `notable_limit` or `lhopital`.
+  (String result, String stepsJson) limitMethodSteps({
+    required String expression,
+    required String variable,
+    required String target,
+    required String method,
+    int direction = 0,
+  }) => _withSteps(
+    [expression, variable, target, method],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_limit_method_steps(
+          args[0],
+          args[1],
+          args[2],
+          direction,
+          args[3],
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
+  );
+
   /// [integral], plus a JSON trace of the integration rules applied.
   ///
   /// Throws a [MathSdkDivergentIntegralException] when the definite integral
@@ -1076,6 +1118,30 @@ final class MathSdk {
       stepsOut,
       errorOut,
     ),
+    isIntegral: true,
+  );
+
+  /// [integral], plus a JSON trace of [method]: `substitution`, `by_parts`,
+  /// `partial_fractions` or `expansion`.
+  (String result, String stepsJson) integralMethodSteps({
+    required String expression,
+    required String variable,
+    required String method,
+    String? lowerBound,
+    String? upperBound,
+  }) => _withSteps(
+    [expression, variable, lowerBound, upperBound, method],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_integral_method_steps(
+          args[0],
+          args[1],
+          args[2],
+          args[3],
+          args[4],
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
     isIntegral: true,
   );
 
@@ -1115,6 +1181,24 @@ final class MathSdk {
       stepsOut,
       errorOut,
     ),
+  );
+
+  /// The determinant of [matrixOp], plus a JSON trace of [method]: `sarrus`, for
+  /// a 3x3 matrix; `cofactors`, for a 3x3 or 4x4 one; or `row_reduction`, with
+  /// rational entries.
+  (String result, String stepsJson) determinantMethodSteps({
+    required String matrix,
+    required String method,
+  }) => _withSteps(
+    [matrix, method],
+    (args, resultOut, stepsOut, errorOut) =>
+        _bindings.math_sdk_determinant_method_steps(
+          args[0],
+          args[1],
+          resultOut,
+          stepsOut,
+          errorOut,
+        ),
   );
 
   /// [odeSolveSeparable], plus a JSON trace of the separation and both

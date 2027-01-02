@@ -140,6 +140,19 @@ void explain(
     }
 }
 
+// The steps of a chosen method, which has no single step to fall back to.
+template <class Detail>
+void explain_by_method(StepTrace *trace, Detail &&detail)
+{
+    try {
+        detail(*trace);
+    } catch (const SymEngine::NotImplementedError &) {
+        throw;
+    } catch (const std::exception &) {
+        throw SymEngine::NotImplementedError("the method does not lead to the result");
+    }
+}
+
 // Runs `compute` with a fresh trace and returns that trace in `out_steps`
 // alongside the result `compute` wrote. A computation that fails but leaves
 // steps, as an integral that diverges does, returns them with its error.
@@ -814,7 +827,8 @@ MathSdkStatus compute_solve(
     const char *variable,
     char **out_result,
     char **out_error,
-    StepTrace *trace
+    StepTrace *trace,
+    const char *method = nullptr
 ) noexcept
 {
     if (out_result == nullptr || out_error == nullptr) {
@@ -831,6 +845,26 @@ MathSdkStatus compute_solve(
             out_error
         );
     }
+
+    using mathsdk::QuadraticMethod;
+    const std::string chosen = method == nullptr ? "" : method;
+    const auto quadratic_method = chosen == "factoring" ? QuadraticMethod::factoring
+        : chosen == "completing_square"                 ? QuadraticMethod::completing_square
+        : chosen == "quadratic_formula"                 ? QuadraticMethod::formula
+                                                        : QuadraticMethod::any;
+    const bool by_method = method != nullptr;
+    if (by_method && quadratic_method == QuadraticMethod::any) {
+        return write_error(
+            MATHSDK_STATUS_INVALID_ARGUMENT,
+            "method must be \"factoring\", \"completing_square\" or \"quadratic_formula\"",
+            out_error
+        );
+    }
+    const auto not_quadratic = [&] {
+        return write_error(
+            MATHSDK_STATUS_NOT_IMPLEMENTED, "a method is only chosen for an equation of the second degree", out_error
+        );
+    };
 
     try {
         const auto parsed_var = mathsdk::parse(variable);
@@ -869,11 +903,14 @@ MathSdkStatus compute_solve(
         const SymEngine::set_basic variables{symbol};
         if (!SymEngine::is_polynomial(*numerator, variables)
             || !SymEngine::is_polynomial(*denominator, variables)) {
-            return solve_transcendental(equation, exact, zero_form, symbol, out_result, out_error, trace);
+            return by_method ? not_quadratic() : solve_transcendental(equation, exact, zero_form, symbol, out_result, out_error, trace);
         }
         // Cardano's formula buries rational roots of cubics and quartics in
         // nested radicals; factoring them out first returns `1, 2, 3`.
         const auto expanded = mathsdk::expand_polynomial(numerator, symbol);
+        if (by_method && mathsdk::polynomial_degree(expanded, symbol) != 2) {
+            return not_quadratic();
+        }
         std::vector<mathsdk::Expr> roots;
         if (!mathsdk::simple_roots(expanded, symbol, roots)) {
             const auto solution_set = SymEngine::solve(zero_form, symbol);
@@ -898,36 +935,38 @@ MathSdkStatus compute_solve(
             });
         }
 
-        explain(
-            trace,
-            "solve",
-            std::string(equation),
-            mathsdk::roots_str(symbol, shown),
-            [&](StepTrace &steps) {
-                if (has_decimals && mathsdk::polynomial_degree(expanded, symbol) == 1) {
-                    trace_cancelled_domain(equation, symbol, steps);
-                    mathsdk::trace_solve(equation, symbol, read(equation), shown, steps);
-                    trace_letter_conditions(exact, shown, symbol, expanded, steps);
-                    return;
-                }
-                const auto result = mathsdk::roots_str(symbol, shown);
-                const bool is_too_long = has_decimals && std::any_of(roots.begin(), roots.end(), [](const auto &root) {
-                    return mathsdk::str(root).size() > 100;
-                });
-                const auto found = is_too_long ? result : mathsdk::roots_str(symbol, roots);
-                trace_with_fractions(steps, printed_equation(equation), printed_equation(exact), found, result, [&] {
-                    trace_cancelled_domain(exact, symbol, steps);
-                    if (is_too_long) {
-                        steps.add("solve_polynomial", mathsdk::ordered(expanded, symbol) + " = 0", result, true);
-                    } else {
-                        mathsdk::trace_solve(exact, symbol, zero_form, roots, steps);
-                    }
-                });
-                if (!is_too_long) {
-                    trace_letter_conditions(exact, shown, symbol, expanded, steps);
-                }
+        const auto detail = [&](StepTrace &steps) {
+            if (has_decimals && mathsdk::polynomial_degree(expanded, symbol) == 1) {
+                trace_cancelled_domain(equation, symbol, steps);
+                mathsdk::trace_solve(equation, symbol, read(equation), shown, steps);
+                trace_letter_conditions(exact, shown, symbol, expanded, steps);
+                return;
             }
-        );
+            const auto result = mathsdk::roots_str(symbol, shown);
+            const bool is_too_long = has_decimals && std::any_of(roots.begin(), roots.end(), [](const auto &root) {
+                return mathsdk::str(root).size() > 100;
+            });
+            const auto found = is_too_long ? result : mathsdk::roots_str(symbol, roots);
+            trace_with_fractions(steps, printed_equation(equation), printed_equation(exact), found, result, [&] {
+                trace_cancelled_domain(exact, symbol, steps);
+                if (is_too_long && by_method) {
+                    throw SymEngine::NotImplementedError("the roots are too long for the steps of a method");
+                }
+                if (is_too_long) {
+                    steps.add("solve_polynomial", mathsdk::ordered(expanded, symbol) + " = 0", result, true);
+                } else {
+                    mathsdk::trace_solve(exact, symbol, zero_form, roots, steps, true, quadratic_method);
+                }
+            });
+            if (!is_too_long) {
+                trace_letter_conditions(exact, shown, symbol, expanded, steps);
+            }
+        };
+        if (by_method) {
+            explain_by_method(trace, detail);
+        } else {
+            explain(trace, "solve", std::string(equation), mathsdk::roots_str(symbol, shown), detail);
+        }
 
         return write_result(roots_json(shown), out_result, out_error);
     } catch (SymEngine::SymEngineException &error) {
@@ -1617,6 +1656,26 @@ namespace
 
 using mathsdk::is_continuous_at;
 
+using mathsdk::LimitMethod;
+
+void explain_limit_by(
+    LimitMethod method,
+    const mathsdk::Expr &f,
+    const mathsdk::Var &x,
+    const mathsdk::Expr &point,
+    int side,
+    int told_side,
+    const mathsdk::Expr &value,
+    StepTrace *trace
+)
+{
+    explain_by_method(trace, [&](StepTrace &steps) {
+        if (!mathsdk::trace_limit_by_rules(f, x, point, side, told_side, value, steps, method)) {
+            throw SymEngine::NotImplementedError("the limit does not have that method");
+        }
+    });
+}
+
 MathSdkStatus limit_by_series(
     const char *expression,
     const char *variable,
@@ -1625,7 +1684,8 @@ MathSdkStatus limit_by_series(
     int told_side,
     char **out_result,
     char **out_error,
-    StepTrace *trace
+    StepTrace *trace,
+    LimitMethod method
 ) noexcept
 {
     if (out_result == nullptr || out_error == nullptr) {
@@ -1703,6 +1763,10 @@ MathSdkStatus limit_by_series(
                 );
             }
             const auto result = mathsdk::str(value);
+            if (method != LimitMethod::any) {
+                explain_limit_by(method, parsed_expr, symbol, target_value, direction, told_side, mathsdk::parse(result), trace);
+                return write_result(result, out_result, out_error);
+            }
             explain(
                 trace,
                 "limit",
@@ -1842,12 +1906,13 @@ MathSdkStatus limit_from(
     bool is_settled,
     char **out_result,
     char **out_error,
-    StepTrace *trace
+    StepTrace *trace,
+    LimitMethod method
 ) noexcept
 {
     const auto status = is_too_deep_for_series(expression)
         ? write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, "the expression has too many roots inside others", out_error)
-        : limit_by_series(expression, variable, target, direction, told_side, out_result, out_error, trace);
+        : limit_by_series(expression, variable, target, direction, told_side, out_result, out_error, trace, method);
     if (status != MATHSDK_STATUS_NOT_IMPLEMENTED) {
         return status;
     }
@@ -1903,8 +1968,14 @@ MathSdkStatus limit_from(
             );
         }
         const auto result = mathsdk::str(left);
+        if (method != LimitMethod::any) {
+            explain_limit_by(method, f, x, point, direction, told_side, left, trace);
+        }
         std::free(*out_error);
         *out_error = nullptr;
+        if (method != LimitMethod::any) {
+            return write_result(result, out_result, out_error);
+        }
         explain(
             trace,
             "limit",
@@ -1937,12 +2008,13 @@ MathSdkStatus compute_limit(
     int direction,
     char **out_result,
     char **out_error,
-    StepTrace *trace
+    StepTrace *trace,
+    LimitMethod method = LimitMethod::any
 ) noexcept
 {
     const auto plain = [&](int side, int told_side, bool is_settled) {
         return limit_from(
-            expression, variable, target, side, told_side, is_settled, out_result, out_error, trace
+            expression, variable, target, side, told_side, is_settled, out_result, out_error, trace, method
         );
     };
     if (out_result == nullptr || out_error == nullptr || is_blank(expression) || is_blank(variable)
@@ -2721,7 +2793,8 @@ MathSdkStatus compute_integral(
     const char *upper_bound,
     char **out_result,
     char **out_error,
-    StepTrace *trace
+    StepTrace *trace,
+    mathsdk::IntegralMethod method = mathsdk::IntegralMethod::any
 ) noexcept;
 
 // Without the ones that have another inside, left for the integral of each
@@ -3105,7 +3178,8 @@ MathSdkStatus compute_integral(
     const char *upper_bound,
     char **out_result,
     char **out_error,
-    StepTrace *trace
+    StepTrace *trace,
+    mathsdk::IntegralMethod method
 ) noexcept
 {
     if (out_result == nullptr || out_error == nullptr) {
@@ -3148,8 +3222,12 @@ MathSdkStatus compute_integral(
         const auto antiderivative = mathsdk::try_integrate(
             parsed_expr,
             symbol,
-            trace == nullptr ? nullptr : &antiderivative_steps
+            trace == nullptr ? nullptr : &antiderivative_steps,
+            method
         );
+        if (antiderivative.is_null() && method != mathsdk::IntegralMethod::any) {
+            return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, "the integral does not have that method", out_error);
+        }
         const auto no_antiderivative = [&] {
             return write_error(
                 MATHSDK_STATUS_NOT_IMPLEMENTED,
@@ -3325,6 +3403,71 @@ MathSdkStatus compute_integral(
     } catch (...) {
         return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
     }
+}
+
+// With the result of `compute_integral`: another path can lead to -cos(x)**2/2
+// where that one is sin(x)**2/2.
+MathSdkStatus compute_integral_by(
+    const char *expression,
+    const char *variable,
+    const char *lower_bound,
+    const char *upper_bound,
+    const char *method,
+    char **out_result,
+    char **out_error,
+    StepTrace *trace
+) noexcept
+{
+    using mathsdk::IntegralMethod;
+    const std::string chosen = method == nullptr ? "" : method;
+    const auto integral_method = chosen == "substitution" ? IntegralMethod::substitution
+        : chosen == "by_parts"                            ? IntegralMethod::by_parts
+        : chosen == "partial_fractions"                   ? IntegralMethod::partial_fractions
+        : chosen == "expansion"                           ? IntegralMethod::expansion
+                                                          : IntegralMethod::any;
+    if (integral_method == IntegralMethod::any) {
+        return write_error(
+            MATHSDK_STATUS_INVALID_ARGUMENT,
+            "method must be \"substitution\", \"by_parts\", \"partial_fractions\" or \"expansion\"",
+            out_error
+        );
+    }
+    char *plain = nullptr;
+    auto status = compute_integral(expression, variable, lower_bound, upper_bound, &plain, out_error, nullptr);
+    if (status != MATHSDK_STATUS_OK) {
+        return status;
+    }
+    status = compute_integral(
+        expression, variable, lower_bound, upper_bound, out_result, out_error, trace, integral_method
+    );
+    if (status != MATHSDK_STATUS_OK || std::strcmp(plain, *out_result) == 0) {
+        std::free(plain);
+        return status;
+    }
+    const std::string reached = *out_result;
+    std::free(*out_result);
+    *out_result = plain;
+    try {
+        const std::string wanted = plain;
+        const std::string constant = is_blank(lower_bound) ? " + C" : "";
+        const auto without_constant = [&](const std::string &text) {
+            return mathsdk::parse(text.substr(0, text.size() - constant.size()));
+        };
+        const auto symbol = SymEngine::rcp_static_cast<const SymEngine::Symbol>(mathsdk::parse(variable));
+        const auto difference = mathsdk::constant_between(without_constant(reached), without_constant(wanted), symbol);
+        const bool is_same = !difference.is_null() && SymEngine::eq(*difference, *SymEngine::zero);
+        if (is_same || (!difference.is_null() && !constant.empty())) {
+            trace->add(is_same ? "simplify" : "join_constant", reached, wanted, true);
+            if (!is_same) {
+                trace->set_data(trace->size() - 1, {{"constant", mathsdk::str(difference)}});
+            }
+            return MATHSDK_STATUS_OK;
+        }
+    } catch (const std::exception &) {
+    }
+    std::free(*out_result);
+    *out_result = nullptr;
+    return write_error(MATHSDK_STATUS_NOT_IMPLEMENTED, "the method leads to another form of the integral", out_error);
 }
 
 // Where a denominator, a radicand or an absolute value may be 0. Any point can be
@@ -3739,7 +3882,8 @@ MathSdkStatus compute_matrix_op(
     const char *matrix_b,
     char **out_result,
     char **out_error,
-    StepTrace *trace
+    StepTrace *trace,
+    std::optional<mathsdk::DeterminantMethod> method = std::nullopt
 ) noexcept
 {
     if (out_result == nullptr || out_error == nullptr) {
@@ -3786,6 +3930,16 @@ MathSdkStatus compute_matrix_op(
             }
             const auto determinant = a.det();
             const auto result = mathsdk::equivalent(determinant, SymEngine::zero) ? "0" : mathsdk::str(determinant);
+            if (method) {
+                explain_by_method(trace, [&](StepTrace &steps) {
+                    const auto value = mathsdk::trace_determinant_by(*method, a, steps);
+                    if (!mathsdk::equivalent(value, determinant)) {
+                        throw std::runtime_error("the method disagrees with SymEngine");
+                    }
+                    steps.add("simplify", mathsdk::str(value), result);
+                });
+                return write_result(result, out_result, out_error);
+            }
             return finish(result, result, nullptr);
         }
 
@@ -3860,6 +4014,29 @@ MathSdkStatus compute_matrix_op(
     } catch (...) {
         return write_error(MATHSDK_STATUS_INTERNAL_ERROR, "Unknown native error", out_error);
     }
+}
+
+MathSdkStatus compute_determinant_by(
+    const char *matrix,
+    const char *method,
+    char **out_result,
+    char **out_error,
+    StepTrace *trace
+) noexcept
+{
+    using mathsdk::DeterminantMethod;
+    const std::string chosen = method == nullptr ? "" : method;
+    if (chosen != "sarrus" && chosen != "cofactors" && chosen != "row_reduction") {
+        return write_error(
+            MATHSDK_STATUS_INVALID_ARGUMENT, "method must be \"sarrus\", \"cofactors\" or \"row_reduction\"", out_error
+        );
+    }
+    return compute_matrix_op(
+        "determinant", matrix, nullptr, out_result, out_error, trace,
+        chosen == "sarrus"          ? DeterminantMethod::sarrus
+            : chosen == "cofactors" ? DeterminantMethod::cofactors
+                                    : DeterminantMethod::row_reduction
+    );
 }
 
 MathSdkStatus compute_ode_solve_separable(
@@ -5478,6 +5655,20 @@ MathSdkStatus math_sdk_solve_steps(
     });
 }
 
+MathSdkStatus math_sdk_solve_method_steps(
+    const char *equation,
+    const char *variable,
+    const char *method,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_solve(equation, variable, out_result, out_error, trace, method == nullptr ? "" : method);
+    });
+}
+
 MathSdkStatus math_sdk_solve_linear_system(
     const char *equations,
     const char *variables,
@@ -5567,6 +5758,35 @@ MathSdkStatus math_sdk_limit_steps(
     });
 }
 
+MathSdkStatus math_sdk_limit_method_steps(
+    const char *expression,
+    const char *variable,
+    const char *target,
+    int direction,
+    const char *method,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    const std::string chosen = method == nullptr ? "" : method;
+    const auto limit_method = chosen == "factoring" ? LimitMethod::factoring
+        : chosen == "conjugate"                     ? LimitMethod::conjugate
+        : chosen == "highest_power"                 ? LimitMethod::highest_power
+        : chosen == "notable_limit"                 ? LimitMethod::notable_limit
+        : chosen == "lhopital"                      ? LimitMethod::lhopital
+                                                    : LimitMethod::any;
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return limit_method == LimitMethod::any
+            ? write_error(
+                MATHSDK_STATUS_INVALID_ARGUMENT,
+                "method must be \"factoring\", \"conjugate\", \"highest_power\", \"notable_limit\" or \"lhopital\"",
+                out_error
+            )
+            : compute_limit(expression, variable, target, direction, out_result, out_error, trace, limit_method);
+    });
+}
+
 MathSdkStatus math_sdk_integral(
     const char *expression,
     const char *variable,
@@ -5591,6 +5811,22 @@ MathSdkStatus math_sdk_integral_steps(
 {
     return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
         return compute_integral(expression, variable, lower_bound, upper_bound, out_result, out_error, trace);
+    });
+}
+
+MathSdkStatus math_sdk_integral_method_steps(
+    const char *expression,
+    const char *variable,
+    const char *lower_bound,
+    const char *upper_bound,
+    const char *method,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_integral_by(expression, variable, lower_bound, upper_bound, method, out_result, out_error, trace);
     });
 }
 
@@ -5639,6 +5875,19 @@ MathSdkStatus math_sdk_series_steps(
 {
     return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
         return compute_series(expression, variable, around_point, order, out_result, out_error, trace);
+    });
+}
+
+MathSdkStatus math_sdk_determinant_method_steps(
+    const char *matrix,
+    const char *method,
+    char **out_result,
+    char **out_steps,
+    char **out_error
+) noexcept
+{
+    return with_steps(out_result, out_steps, out_error, [&](StepTrace *trace) {
+        return compute_determinant_by(matrix, method, out_result, out_error, trace);
     });
 }
 

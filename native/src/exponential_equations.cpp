@@ -104,7 +104,7 @@ Expr logarithm(const Expr &value, const Expr &base)
                 static_cast<long>(std::round(scaled)),
                 denominator
             );
-            if (SymEngine::eq(*SymEngine::pow(base, exponent), *value)) {
+            if (is_zero_to_100_digits(SymEngine::sub(SymEngine::pow(base, exponent), value))) {
                 return exponent;
             }
             break;
